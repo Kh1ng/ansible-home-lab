@@ -1,0 +1,94 @@
+---
+# UFW Firewall Configuration
+# Adapted from STIG UBTU-24-100310
+#
+# SAFETY: Always allows SSH before enabling UFW to prevent lockout
+
+- name: Check if UFW is installed
+  ansible.builtin.command: dpkg -s ufw
+  register: ufw_installed
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: Install UFW if not present
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+    update_cache: yes
+  when: ufw_installed.rc != 0
+  become: true
+
+- name: Get current UFW status
+  ansible.builtin.command: ufw status
+  register: ufw_status
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: Check current SSH port
+  ansible.builtin.shell: |
+    grep "^Port " /etc/ssh/sshd_config | awk '{print $2}' || echo "22"
+  register: ssh_port
+  changed_when: false
+  become: true
+
+- name: SAFETY - Allow SSH before enabling UFW
+  community.general.ufw:
+    rule: allow
+    port: "{{ ssh_port.stdout | default('22') }}"
+    proto: tcp
+    comment: "SSH - CRITICAL for remote access"
+  become: true
+  when: "'inactive' in (ufw_status.stdout | lower) or ufw_status.rc != 0"
+
+- name: Allow common services (if needed)
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port }}"
+    proto: "{{ item.proto }}"
+    comment: "{{ item.comment }}"
+  loop:
+    - { port: "80", proto: "tcp", comment: "HTTP" }
+    - { port: "443", proto: "tcp", comment: "HTTPS" }
+  become: true
+  when: 
+    - "'inactive' in (ufw_status.stdout | lower) or ufw_status.rc != 0"
+    - inventory_hostname in groups.get('docker_hosts', [])
+
+- name: Set UFW default policies
+  community.general.ufw:
+    direction: "{{ item.direction }}"
+    policy: "{{ item.policy }}"
+  loop:
+    - { direction: 'incoming', policy: 'deny' }
+    - { direction: 'outgoing', policy: 'allow' }
+    - { direction: 'routed', policy: 'deny' }
+  become: true
+  when: "'inactive' in (ufw_status.stdout | lower) or ufw_status.rc != 0"
+
+- name: Enable UFW
+  ansible.builtin.debug:
+    msg: "UFW will be enabled via handler"
+  changed_when: "'inactive' in (ufw_status.stdout | lower)"
+  notify: enable ufw
+  when: "'inactive' in (ufw_status.stdout | lower)"
+
+- name: Verify UFW is running
+  ansible.builtin.command: ufw status verbose
+  register: ufw_final_status
+  changed_when: false
+  become: true
+
+- name: UFW configuration summary
+  ansible.builtin.debug:
+    msg: |
+      ═══════════════════════════════════════════
+      🔥 UFW FIREWALL CONFIGURED
+      ═══════════════════════════════════════════
+      Status: {{ 'ACTIVE' if 'active' in (ufw_final_status.stdout | lower) else 'INACTIVE' }}
+      SSH Port: {{ ssh_port.stdout | default('22') }} (ALLOWED)
+      
+      Current Rules:
+      {{ ufw_final_status.stdout }}
+      ═══════════════════════════════════════════

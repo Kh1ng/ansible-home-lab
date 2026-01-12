@@ -1,0 +1,159 @@
+---
+# SSH Hardening - STIG-inspired best practices
+# Based on Ubuntu STIG controls, adapted for homelab use
+# Focuses on: strong crypto, disable risky features, security best practices
+
+- name: Ensure OpenSSH server is installed
+  ansible.builtin.package:
+    name: "{{ 'openssh-server' if ansible_os_family == 'Debian' else 'openssh-server' }}"
+    state: present
+  become: true
+
+- name: Backup original sshd_config
+  ansible.builtin.copy:
+    src: /etc/ssh/sshd_config
+    dest: /etc/ssh/sshd_config.original
+    remote_src: yes
+    force: no
+    mode: '0600'
+  become: true
+
+- name: Configure SSH - Disable X11 Forwarding (STIG UBTU-24-300022)
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?X11Forwarding'
+    line: 'X11Forwarding no'
+    state: present
+    validate: '/usr/sbin/sshd -t -f %s'
+  become: true
+  notify: reload ssh
+
+- name: Configure SSH - Strong Ciphers (STIG-inspired)
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?Ciphers'
+    line: 'Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr'
+    state: present
+    validate: '/usr/sbin/sshd -t -f %s'
+  become: true
+  notify: reload ssh
+
+- name: Configure SSH - Strong MACs (Message Authentication Codes)
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?MACs'
+    line: 'MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256'
+    state: present
+    validate: '/usr/sbin/sshd -t -f %s'
+  become: true
+  notify: reload ssh
+
+- name: Configure SSH - Strong Key Exchange Algorithms
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?KexAlgorithms'
+    line: 'KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp521,ecdh-sha2-nistp384,ecdh-sha2-nistp256,diffie-hellman-group-exchange-sha256'
+    state: present
+    validate: '/usr/sbin/sshd -t -f %s'
+  become: true
+  notify: reload ssh
+
+- name: Configure SSH - Disable Empty Passwords (STIG UBTU-24-300028)
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PermitEmptyPasswords'
+    line: 'PermitEmptyPasswords no'
+    state: present
+    validate: '/usr/sbin/sshd -t -f %s'
+  become: true
+  notify: reload ssh
+
+- name: Configure SSH - Set ClientAliveInterval (prevent idle disconnects)
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?ClientAliveInterval'
+    line: 'ClientAliveInterval 300'
+    state: present
+    validate: '/usr/sbin/sshd -t -f %s'
+  become: true
+  notify: reload ssh
+
+- name: Configure SSH - Set ClientAliveCountMax
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?ClientAliveCountMax'
+    line: 'ClientAliveCountMax 3'
+    state: present
+    validate: '/usr/sbin/sshd -t -f %s'
+  become: true
+  notify: reload ssh
+
+- name: Configure SSH - Disable Protocol 1 (legacy)
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?Protocol'
+    line: 'Protocol 2'
+    state: present
+    validate: '/usr/sbin/sshd -t -f %s'
+  become: true
+  notify: reload ssh
+
+- name: Configure SSH - Set LogLevel to INFO
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?LogLevel'
+    line: 'LogLevel INFO'
+    state: present
+    validate: '/usr/sbin/sshd -t -f %s'
+  become: true
+  notify: reload ssh
+
+- name: Configure SSH - Set MaxAuthTries
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?MaxAuthTries'
+    line: 'MaxAuthTries 3'
+    state: present
+    validate: '/usr/sbin/sshd -t -f %s'
+  become: true
+  notify: reload ssh
+
+- name: Configure SSH - Disable HostbasedAuthentication
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?HostbasedAuthentication'
+    line: 'HostbasedAuthentication no'
+    state: present
+    validate: '/usr/sbin/sshd -t -f %s'
+  become: true
+  notify: reload ssh
+
+- name: Configure SSH - Disable IgnoreRhosts
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?IgnoreRhosts'
+    line: 'IgnoreRhosts yes'
+    state: present
+    validate: '/usr/sbin/sshd -t -f %s'
+  become: true
+  notify: reload ssh
+
+- name: Test SSH configuration syntax
+  ansible.builtin.command: sshd -t
+  changed_when: false
+  become: true
+
+- name: SSH hardening summary
+  ansible.builtin.debug:
+    msg: |
+      ✅ SSH Hardened with STIG-inspired settings:
+      • X11 Forwarding: disabled
+      • Empty passwords: disabled
+      • Strong ciphers: AES-256/128-GCM, ChaCha20-Poly1305
+      • Strong MACs: HMAC-SHA2-512/256 with ETM
+      • Strong Kex: Curve25519, ECDH-SHA2
+      • Protocol: SSH v2 only
+      • Max auth tries: 3
+      • Client alive: 300s (5 min)
+      
+      SSH will reload to apply changes.

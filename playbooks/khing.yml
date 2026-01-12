@@ -1,0 +1,167 @@
+---
+# Bootstrap the interactive admin user (khing) on targets.
+#
+# Policy:
+#   - Prefer connecting as khing.
+#   - Only fall back to root when khing does NOT exist on the target.
+#   - If khing exists but SSH as khing fails, that is a REAL failure (bad creds / key-only / password auth off).
+#   - If neither khing nor root can SSH, Ansible can't help; fail that host.
+#
+# This playbook is intentionally loud on real problems and avoids "...ignoring" spam.
+
+- name: Bootstrap khing (user + password + sudo)
+  hosts:
+    - vms
+    - lxc
+  gather_facts: false
+
+  vars_files:
+    - ../inventory/group_vars/all.yml
+    - ../inventory/group_vars/all/khing.yml
+
+  pre_tasks:
+    - name: Connection summary (verbosity 1)
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} ansible_host={{ ansible_host | default('N/A') }} ansible_user={{ ansible_user | default('N/A') }}"
+        verbosity: 1
+      changed_when: false
+
+    # 1) Try as khing (or whatever ansible_user is set to)
+    - name: Probe SSH as current user
+      ansible.builtin.ping:
+      register: ping_primary
+      changed_when: false
+      failed_when: false
+
+    - name: Mark primary connection success
+      ansible.builtin.set_fact:
+        bootstrap_connected_as: "{{ ansible_user | default('khing') }}"
+      when: ping_primary is succeeded
+      changed_when: false
+
+    # 2) If primary failed, try root. But we only ACCEPT root if khing does not exist.
+    - name: Attempt root SSH when primary failed
+      when: ping_primary is failed
+      block:
+        - name: Probe SSH as root
+          ansible.builtin.ping:
+          vars:
+            ansible_user: root
+          register: ping_root
+          changed_when: false
+          failed_when: false
+
+        - name: Fail if even root cannot SSH
+          ansible.builtin.fail:
+            msg: >-
+              Cannot SSH as '{{ ansible_user | default('khing') }}' OR as root.
+              This host is not bootstrappable via Ansible until SSH is fixed.
+          when: ping_root is failed
+
+        - name: Check whether khing exists (root connected)
+          ansible.builtin.command: getent passwd khing
+          vars:
+            ansible_user: root
+          register: khing_getent
+          changed_when: false
+          failed_when: false
+
+        - name: Fail when khing exists but khing SSH failed (credentials/sshd policy issue)
+          ansible.builtin.fail:
+            msg: >-
+              SSH as khing failed, but the user exists on this host.
+              Fix khing SSH (wrong password, missing/incorrect key, PasswordAuthentication off, etc.).
+              Root fallback is NOT used in this case.
+          when: khing_getent.rc == 0
+
+        - name: Mark we are bootstrapping via root (khing does not exist)
+          ansible.builtin.set_fact:
+            bootstrap_connected_as: root
+          when: khing_getent.rc != 0
+          changed_when: false
+
+    - name: Connected user (verbosity 1)
+      ansible.builtin.debug:
+        msg: "Connected as '{{ bootstrap_connected_as | default(ansible_user | default('UNKNOWN')) }}'"
+        verbosity: 1
+      changed_when: false
+
+    - name: Ensure remote tmp dir exists (no sudo)
+      ansible.builtin.file:
+        path: "{{ ansible_remote_tmp | default('/tmp/.ansible-' ~ (ansible_user | default('khing')) ~ '/tmp') }}"
+        state: directory
+        mode: "0700"
+      become: false
+
+    - name: Check whether sudo exists
+      ansible.builtin.command: sh -lc "command -v sudo >/dev/null 2>&1 && echo yes || echo no"
+      register: sudo_exists
+      changed_when: false
+      failed_when: false
+
+    - name: Check whether sudo works non-interactively
+      ansible.builtin.command: sudo -n true
+      register: sudo_works
+      changed_when: false
+      failed_when: false
+      when: sudo_exists.stdout | trim == "yes"
+
+    # 3) Ensure we can become root if we're not root already.
+    - name: Verify privilege escalation works when not root
+      when:
+        - (bootstrap_connected_as | default(ansible_user | default(''))) != 'root'
+        - (sudo_exists.stdout | trim) == "yes"
+        - sudo_works is defined
+        - sudo_works.rc == 0
+      block:
+        - name: Probe privilege escalation
+          ansible.builtin.command: id -u
+          become: true
+          register: become_probe
+          changed_when: false
+
+        - name: Fail if cannot become root
+          ansible.builtin.fail:
+            msg: >-
+              Connected as '{{ bootstrap_connected_as | default(ansible_user | default('UNKNOWN')) }}' but cannot become root.
+              This host is not bootstrappable until sudo/become is fixed.
+          when: become_probe.stdout | default('') != '0'
+
+  tasks:
+    - name: Ensure khing user exists (and has a password)
+      ansible.builtin.user:
+        name: khing
+        state: present
+        shell: /bin/bash
+        create_home: true
+        password: "{{ khing_password_hash }}"
+        update_password: on_create
+      become: true
+      when:
+        - (sudo_exists.stdout | trim) == "yes"
+        - sudo_works is defined
+        - sudo_works.rc == 0
+
+    - name: Ensure khing has sudo (sudoers.d)
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/khing
+        mode: "0440"
+        content: |
+          khing ALL=(ALL) NOPASSWD:ALL
+        validate: visudo -cf %s
+      become: true
+      when:
+        - (sudo_exists.stdout | trim) == "yes"
+        - sudo_works is defined
+        - sudo_works.rc == 0
+
+    - name: Confirm khing can sudo (non-interactive)
+      ansible.builtin.command: sudo -n true
+      become: false
+      vars:
+        ansible_user: khing
+      changed_when: false
+      when:
+        - (sudo_exists.stdout | trim) == "yes"
+        - sudo_works is defined
+        - sudo_works.rc == 0

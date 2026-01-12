@@ -1,0 +1,153 @@
+---
+# Docker Update and Maintenance Playbook
+# Updates Docker images, recreates containers, and performs cleanup
+#
+# Usage:
+#   ansible-playbook playbooks/docker_update.yml --limit docker_hosts  # Update all
+#   ansible-playbook playbooks/docker_update.yml --limit gitlab        # Single host
+#   ansible-playbook playbooks/docker_update.yml --tags pull           # Just pull images
+#   ansible-playbook playbooks/docker_update.yml --tags cleanup        # Just cleanup
+#   ansible-playbook playbooks/docker_update.yml --check               # Dry-run
+
+- name: Docker Update and Maintenance
+  hosts: docker_hosts
+  gather_facts: true
+
+  vars_files:
+    - ../inventory/group_vars/all.yml
+
+  vars:
+    # Find docker-compose files
+    compose_search_paths:
+      - /opt
+      - /home/khing
+      - /root
+
+  pre_tasks:
+    - name: Verify Docker is installed
+      ansible.builtin.command: docker --version
+      register: docker_version
+      changed_when: false
+      failed_when: docker_version.rc != 0
+
+    - name: Display Docker version
+      ansible.builtin.debug:
+        msg: "Docker version: {{ docker_version.stdout }}"
+
+  tasks:
+    - name: Find docker-compose.yml files
+      ansible.builtin.find:
+        paths: "{{ compose_search_paths }}"
+        patterns: 'docker-compose.yml,docker-compose.yaml,compose.yml,compose.yaml'
+        recurse: yes
+        file_type: file
+      register: compose_files
+      become: true
+      tags:
+        - discover
+
+    - name: List discovered compose files
+      ansible.builtin.debug:
+        msg: "Found {{ compose_files.files | length }} compose file(s): {{ compose_files.files | map(attribute='path') | list }}"
+      tags:
+        - discover
+
+    - name: Pull latest Docker images for compose projects
+      ansible.builtin.command:
+        cmd: docker compose pull
+        chdir: "{{ item.path | dirname }}"
+      loop: "{{ compose_files.files }}"
+      register: compose_pull
+      become: true
+      when: compose_files.files | length > 0
+      tags:
+        - pull
+        - update
+
+    - name: Recreate containers with new images (docker compose up)
+      ansible.builtin.command:
+        cmd: docker compose up -d --remove-orphans
+        chdir: "{{ item.path | dirname }}"
+      loop: "{{ compose_files.files }}"
+      register: compose_up
+      become: true
+      when: 
+        - compose_files.files | length > 0
+        - not ansible_check_mode
+      tags:
+        - recreate
+        - update
+
+    - name: Pull standalone container images (non-compose)
+      ansible.builtin.shell: |
+        docker ps --format '{{.Image}}' | while read image; do
+          if [[ "$image" != *"<none>"* ]] && [[ "$image" != *"@sha256"* ]]; then
+            echo "Pulling $image"
+            docker pull "$image" || true
+          fi
+        done
+      register: standalone_pull
+      become: true
+      changed_when: "'Downloaded newer image' in standalone_pull.stdout"
+      tags:
+        - pull
+        - update
+
+    - name: Remove unused Docker images
+      ansible.builtin.command: docker image prune -af
+      register: image_prune
+      become: true
+      when: not ansible_check_mode
+      tags:
+        - cleanup
+        - prune
+
+    - name: Remove unused Docker volumes
+      ansible.builtin.command: docker volume prune -f
+      register: volume_prune
+      become: true
+      when: not ansible_check_mode
+      tags:
+        - cleanup
+        - prune
+
+    - name: Remove unused Docker networks
+      ansible.builtin.command: docker network prune -f
+      register: network_prune
+      become: true
+      when: not ansible_check_mode
+      tags:
+        - cleanup
+        - prune
+
+    - name: Get Docker disk usage
+      ansible.builtin.command: docker system df
+      register: docker_df
+      changed_when: false
+      become: true
+      tags:
+        - info
+
+  post_tasks:
+    - name: Docker update summary
+      ansible.builtin.debug:
+        msg: |
+          ═══════════════════════════════════════════════════════════
+          🐳 DOCKER UPDATE COMPLETE - {{ inventory_hostname }}
+          ═══════════════════════════════════════════════════════════
+          Compose projects updated: {{ compose_files.files | length }}
+          
+          {% if image_prune is defined and image_prune.stdout %}
+          Cleanup Results:
+          {{ image_prune.stdout }}
+          {{ volume_prune.stdout if volume_prune is defined else '' }}
+          {{ network_prune.stdout if network_prune is defined else '' }}
+          {% endif %}
+          
+          Current Docker Disk Usage:
+          {{ docker_df.stdout }}
+          ═══════════════════════════════════════════════════════════
+          
+          💡 Tip: Check container logs after updates
+          docker compose logs -f (in project directory)
+          docker logs <container_name>

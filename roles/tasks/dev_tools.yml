@@ -1,0 +1,162 @@
+---
+# Development Tools Installation
+# Supports: Ubuntu/Debian (apt), Fedora (dnf), Alpine (apk)
+
+- name: Detect package manager
+  ansible.builtin.set_fact:
+    pkg_mgr: "{{ 'apt' if ansible_os_family == 'Debian' else ('dnf' if ansible_os_family == 'RedHat' else 'apk') }}"
+
+- name: Install base development tools (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name:
+      - stow
+      - git
+      - curl
+      - wget
+      - zsh
+      - neovim
+      - build-essential
+      - python3
+      - python3-pip
+      - ripgrep
+      - fd-find
+      - fzf
+    state: present
+    update_cache: yes
+  become: true
+  when: ansible_os_family == "Debian"
+
+- name: Install base development tools (Fedora/RHEL)
+  ansible.builtin.dnf:
+    name:
+      - stow
+      - git
+      - curl
+      - wget
+      - zsh
+      - neovim
+      - gcc
+      - gcc-c++
+      - make
+      - python3
+      - python3-pip
+      - ripgrep
+      - fd-find
+      - fzf
+    state: present
+  become: true
+  when: ansible_os_family == "RedHat"
+
+- name: Install base development tools (Alpine)
+  community.general.apk:
+    name:
+      - stow
+      - git
+      - curl
+      - wget
+      - zsh
+      - neovim
+      - build-base
+      - python3
+      - py3-pip
+      - ripgrep
+      - fd
+      - fzf
+    state: present
+    update_cache: yes
+  become: true
+  when: ansible_os_family == "Alpine"
+
+- name: Check if oh-my-zsh is already installed
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.oh-my-zsh"
+  register: ohmyzsh_installed
+
+- name: Install oh-my-zsh
+  ansible.builtin.shell: |
+    sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended
+  when: not ohmyzsh_installed.stat.exists
+  become: false
+
+- name: Install tldr (tealdeer - Rust implementation)
+  when: is_workstation | default(false)
+  block:
+    - name: Check if cargo is installed
+      ansible.builtin.command: which cargo
+      register: cargo_check
+      changed_when: false
+      failed_when: false
+
+    - name: Install Rust/Cargo (if needed)
+      ansible.builtin.shell: |
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+      when: cargo_check.rc != 0
+      become: false
+
+    - name: Install tealdeer via cargo
+      ansible.builtin.shell: |
+        source {{ ansible_env.HOME }}/.cargo/env
+        cargo install tealdeer
+      when: cargo_check.rc != 0
+      become: false
+
+    - name: Install tealdeer via package manager (fallback)
+      ansible.builtin.package:
+        name: tealdeer
+        state: present
+      become: true
+      when: cargo_check.rc != 0
+      ignore_errors: yes
+
+- name: Install additional workstation tools
+  when: is_workstation | default(false)
+  block:
+    - name: Install extra tools (Debian/Ubuntu)
+      ansible.builtin.apt:
+        name:
+          - htop
+          - tmux
+          - tree
+          - jq
+          - bat
+          - eza
+          - nodejs
+          - npm
+        state: present
+      become: true
+      when: ansible_os_family == "Debian"
+      ignore_errors: yes
+
+    - name: Install extra tools (Fedora)
+      ansible.builtin.dnf:
+        name:
+          - htop
+          - tmux
+          - tree
+          - jq
+          - bat
+          - eza
+          - nodejs
+          - npm
+        state: present
+      become: true
+      when: ansible_os_family == "RedHat"
+      ignore_errors: yes
+
+- name: Change default shell to zsh
+  ansible.builtin.user:
+    name: "{{ ansible_user }}"
+    shell: /bin/zsh
+  become: true
+  when: ansible_user_shell != '/bin/zsh'
+
+- name: Dev tools installation summary
+  ansible.builtin.debug:
+    msg: |
+      ✅ Development tools installed ({{ pkg_mgr }})
+      • GNU Stow
+      • Neovim
+      • oh-my-zsh
+      • Git, curl, wget
+      • Ripgrep, fzf, fd
+      {{ '• Extra workstation tools' if is_workstation | default(false) else '• Minimal server profile' }}

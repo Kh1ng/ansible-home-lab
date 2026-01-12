@@ -1,0 +1,89 @@
+---
+# Environment Setup Playbook - Dotfiles and Development Tools
+#
+# Installs a consistent development environment across all homelab systems:
+#   - GNU Stow for dotfile management
+#   - Neovim with custom configuration
+#   - oh-my-zsh with plugins
+#   - Common CLI tools (tldr, etc.)
+#   - User dotfiles from GitHub
+#
+# Usage:
+#   ansible-playbook playbooks/environment.yml --check                     # Dry-run
+#   ansible-playbook playbooks/environment.yml --limit workstations        # Full setup on workstations
+#   ansible-playbook playbooks/environment.yml --limit vms --tags minimal  # Minimal setup on servers
+#   ansible-playbook playbooks/environment.yml --tags dotfiles             # Just dotfiles
+
+- name: Environment Setup - Dotfiles and Dev Tools
+  hosts:
+    - vms
+    - lxc
+    - workstations
+  gather_facts: true
+
+  vars_files:
+    - ../inventory/group_vars/all.yml
+
+  handlers:
+    - ansible.builtin.import_tasks: ../roles/handlers/main.yml
+
+  vars:
+    # Dotfile repositories
+    dotfiles_repo: "https://github.com/Kh1ng/dot-files.git"
+    nvim_repo: "https://github.com/Kh1ng/nvim.git"
+    
+    # Installation directories
+    dotfiles_dir: "{{ ansible_env.HOME }}/.dotfiles"
+    nvim_config_dir: "{{ ansible_env.HOME }}/.config/nvim"
+    
+    # Profile levels: minimal (servers) vs full (workstations)
+    is_workstation: "{{ inventory_hostname in groups.get('workstations', []) }}"
+
+  pre_tasks:
+    - name: Environment setup info
+      ansible.builtin.debug:
+        msg: |
+          Setting up environment for: {{ inventory_hostname }}
+          Profile: {{ 'WORKSTATION (full)' if is_workstation else 'SERVER (minimal)' }}
+          OS: {{ ansible_distribution }} {{ ansible_distribution_version }}
+
+  tasks:
+    - name: Install development tools
+      block:
+        - name: Include dev tools installation role
+          ansible.builtin.include_tasks: ../roles/tasks/dev_tools.yml
+      tags:
+        - devtools
+        - packages
+
+    - name: Setup dotfiles configuration
+      block:
+        - name: Include dotfiles role
+          ansible.builtin.include_tasks: ../roles/tasks/dotfiles.yml
+      tags:
+        - dotfiles
+        - config
+
+  post_tasks:
+    - name: Environment setup complete
+      ansible.builtin.debug:
+        msg: |
+          ═══════════════════════════════════════════════════════════
+          ✅ ENVIRONMENT SETUP COMPLETE - {{ inventory_hostname }}
+          ═══════════════════════════════════════════════════════════
+          Profile: {{ 'Workstation' if is_workstation else 'Server' }}
+          
+          Installed:
+          • GNU Stow - dotfile management
+          • Neovim - {{ nvim_config_dir }}
+          • oh-my-zsh - {{ ansible_env.HOME }}/.oh-my-zsh
+          • Dotfiles - {{ dotfiles_dir }}
+          
+          ⚠️  IMPORTANT:
+          - Restart your shell or run: source ~/.zshrc
+          - Neovim will install plugins on first launch
+          
+          Next steps:
+          • ssh {{ ansible_user }}@{{ ansible_host }}
+          • nvim  # First launch installs plugins
+          ═══════════════════════════════════════════════════════════

@@ -1,0 +1,170 @@
+---
+# Dotfiles Configuration with GNU Stow
+# Clones dotfiles and nvim config repos, then symlinks with Stow
+
+- name: Create .config directory if it doesn't exist
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.config"
+    state: directory
+    mode: '0755'
+  become: false
+
+- name: Check if dotfiles repo already cloned and has content
+  ansible.builtin.shell: |
+    if [ -d "{{ dotfiles_dir }}/.git" ] && [ -n "$(ls -A {{ dotfiles_dir }} | grep -v '^.git$')" ]; then
+      echo "exists"
+    else
+      echo "missing"
+    fi
+  register: dotfiles_check
+  changed_when: false
+  failed_when: false
+
+- name: Remove empty dotfiles directory if it exists
+  ansible.builtin.file:
+    path: "{{ dotfiles_dir }}"
+    state: absent
+  when: dotfiles_check.stdout == "missing"
+  become: false
+
+- name: Clone dotfiles repository
+  ansible.builtin.shell: |
+    git clone --depth 1 --progress --verbose {{ dotfiles_repo }} {{ dotfiles_dir }}
+  when: dotfiles_check.stdout == "missing"
+  become: false
+  register: dotfiles_clone_result
+
+- name: Show dotfiles clone output
+  ansible.builtin.debug:
+    var: dotfiles_clone_result
+  when: dotfiles_clone_result is defined and dotfiles_clone_result.changed
+
+# Disabled - git update hangs on some systems
+# Use manual 'git pull' in dotfiles_dir if updates needed
+# - name: Update dotfiles repository (if exists)
+#   ansible.builtin.git:
+#     repo: "{{ dotfiles_repo }}"
+#     dest: "{{ dotfiles_dir }}"
+#     version: main
+#     update: yes
+#   when: dotfiles_git.stat.exists
+#   become: false
+#   ignore_errors: yes
+#   async: 120
+#   poll: 5
+
+- name: Check if nvim config already cloned and has content
+  ansible.builtin.shell: |
+    if [ -d "{{ nvim_config_dir }}/.git" ] && [ -n "$(ls -A {{ nvim_config_dir }} | grep -v '^.git$')" ]; then
+      echo "exists"
+    else
+      echo "missing"
+    fi
+  register: nvim_check
+  changed_when: false
+  failed_when: false
+
+- name: Remove empty nvim directory if it exists
+  ansible.builtin.file:
+    path: "{{ nvim_config_dir }}"
+    state: absent
+  when: nvim_check.stdout == "missing"
+  become: false
+
+- name: Clone Neovim configuration repository
+  ansible.builtin.shell: |
+    git clone --depth 1 --progress --verbose {{ nvim_repo }} {{ nvim_config_dir }}
+  when: nvim_check.stdout == "missing"
+  become: false
+  register: nvim_clone_result
+
+- name: Show nvim clone output
+  ansible.builtin.debug:
+    var: nvim_clone_result
+  when: nvim_clone_result is defined and nvim_clone_result.changed
+
+# Disabled - git update hangs on some systems
+# Use manual 'git pull' in nvim_config_dir if updates needed
+# - name: Update nvim configuration (if exists)
+#   ansible.builtin.git:
+#     repo: "{{ nvim_repo }}"
+#     dest: "{{ nvim_config_dir }}"
+#     version: main
+#     update: yes
+#   when: nvim_git.stat.exists
+#   become: false
+#   ignore_errors: yes
+#   async: 120
+#   poll: 5
+
+- name: Backup existing dotfiles that will be replaced
+  ansible.builtin.shell: |
+    for file in .zshrc .p10k.zsh; do
+      if [ -f "{{ ansible_env.HOME }}/$file" ] && [ ! -L "{{ ansible_env.HOME }}/$file" ]; then
+        mv "{{ ansible_env.HOME }}/$file" "{{ ansible_env.HOME }}/$file.backup.$(date +%s)"
+      fi
+    done
+  become: false
+  changed_when: false
+
+- name: Stow dotfiles (symlink to home directory)
+  ansible.builtin.shell: |
+    cd {{ dotfiles_dir }} && stow --restow . --verbose
+  become: false
+  register: stow_result
+  changed_when: "'LINK' in stow_result.stderr"
+  failed_when: stow_result.rc != 0
+
+- name: Create backup of existing .zshrc (if exists and not symlink)
+  ansible.builtin.copy:
+    src: "{{ ansible_env.HOME }}/.zshrc"
+    dest: "{{ ansible_env.HOME }}/.zshrc.backup.{{ ansible_date_time.epoch }}"
+    remote_src: yes
+  when:
+    - ansible_env.HOME ~ '/.zshrc' is exists
+    - not (ansible_env.HOME ~ '/.zshrc') is link
+  become: false
+  ignore_errors: yes
+
+- name: Ensure oh-my-zsh custom plugins directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.oh-my-zsh/custom/plugins"
+    state: directory
+    mode: '0755'
+  become: false
+  ignore_errors: yes
+
+- name: Clone zsh-autosuggestions plugin
+  ansible.builtin.git:
+    repo: https://github.com/zsh-users/zsh-autosuggestions
+    dest: "{{ ansible_env.HOME }}/.oh-my-zsh/custom/plugins/zsh-autosuggestions"
+    version: master
+    update: yes
+  become: false
+  ignore_errors: yes
+  async: 120
+  poll: 5
+
+- name: Clone zsh-syntax-highlighting plugin
+  ansible.builtin.git:
+    repo: https://github.com/zsh-users/zsh-syntax-highlighting
+    dest: "{{ ansible_env.HOME }}/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting"
+    version: master
+    update: yes
+  become: false
+  ignore_errors: yes
+  async: 120
+  poll: 5
+
+- name: Dotfiles configuration summary
+  ansible.builtin.debug:
+    msg: |
+      ✅ Dotfiles configured
+      • Dotfiles: {{ dotfiles_dir }}
+      • Neovim config: {{ nvim_config_dir }}
+      • Profile: {{ 'Full (workstation)' if is_workstation | default(false) else 'Minimal (server)' }}
+      • Stow packages: {{ packages_to_stow | join(', ') if packages_to_stow is defined else 'none' }}
+      
+      ⚠️  Next steps:
+      1. Restart your shell: exec zsh
+      2. Launch nvim to install plugins (first time may take a moment)

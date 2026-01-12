@@ -1,0 +1,183 @@
+---
+# Security hardening playbook for homelab infrastructure
+#
+# SAFETY PHILOSOPHY:
+#   - NEVER disable root access until khing is verified working
+#   - Always check khing can SSH and sudo before any destructive changes
+#   - Fail loudly if prerequisites aren't met
+#   - Test on single hosts first, never run blindly on all systems
+#
+# Usage:
+#   ansible-playbook playbooks/security.yml --check                    # Dry-run
+#   ansible-playbook playbooks/security.yml --limit gitlab             # Single host test
+#   ansible-playbook playbooks/security.yml --limit vms                # Target VMs only
+#   ansible-playbook playbooks/security.yml --tags firewall            # Just enable firewalls
+#   ansible-playbook playbooks/security.yml --skip-tags disable_root   # Skip root SSH disable
+
+- name: Security Hardening - Baseline Controls
+  hosts:
+    - vms
+    - lxc
+  gather_facts: true
+
+  vars_files:
+    - ../inventory/group_vars/all.yml
+
+  handlers:
+    - ansible.builtin.import_tasks: ../roles/handlers/main.yml
+
+  pre_tasks:
+    - name: Connectivity check
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} ({{ ansible_host }}) - OS: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+        verbosity: 1
+
+    - name: CRITICAL - Verify running as khing user
+      ansible.builtin.fail:
+        msg: |
+          ❌ NOT RUNNING AS KHING USER ❌
+          This playbook must run as the khing user to safely disable root access.
+          Current user: {{ ansible_user | default('UNKNOWN') }}
+          Run the khing.yml bootstrap playbook first.
+      when: ansible_user | default('') != 'khing'
+
+    - name: CRITICAL - Verify khing can sudo without password
+      ansible.builtin.command: sudo -n true
+      changed_when: false
+      register: sudo_check
+      failed_when: sudo_check.rc != 0
+
+    - name: CRITICAL - Verify SSH service is running
+      ansible.builtin.service_facts:
+      register: services
+
+    - name: CRITICAL - Fail if SSH not running
+      ansible.builtin.fail:
+        msg: |
+          ❌ SSH SERVICE NOT DETECTED ❌
+          Cannot proceed with security hardening without confirmed SSH access.
+          SSH service status: {{ services.ansible_facts.services.get('ssh.service', {}).get('state', 'NOT FOUND') }}
+      when: >
+        (services.ansible_facts.services.get('ssh.service', {}).get('state', 'unknown') != 'running') and
+        (services.ansible_facts.services.get('sshd.service', {}).get('state', 'unknown') != 'running')
+
+    - name: Safety checks passed
+      ansible.builtin.debug:
+        msg: |
+          ✅ PRE-FLIGHT SAFETY CHECKS PASSED
+          • Running as: {{ ansible_user }}
+          • Sudo access: Confirmed
+          • SSH service: Running
+          • Ready for security hardening
+
+  tasks:
+    - name: Security baseline configuration
+      block:
+        - name: Remove insecure packages (telnet, rsh-server)
+          ansible.builtin.package:
+            name:
+              - telnet
+              - rsh-server
+            state: absent
+          become: true
+          when: ansible_os_family == "Debian"
+          tags:
+            - baseline
+            - packages
+
+        - name: Check for accounts with blank passwords
+          ansible.builtin.shell: |
+            awk -F: '!$2 {print $1}' /etc/shadow
+          register: blank_passwords
+          changed_when: false
+          failed_when: false
+          become: true
+          tags:
+            - baseline
+            - passwords
+
+        - name: Lock accounts with blank passwords
+          ansible.builtin.command:
+            cmd: passwd -l {{ item }}
+          loop: "{{ blank_passwords.stdout_lines }}"
+          when: blank_passwords.stdout_lines | length > 0
+          become: true
+          tags:
+            - baseline
+            - passwords
+
+        - name: Report blank password accounts
+          ansible.builtin.debug:
+            msg: "⚠️  Locked account with blank password: {{ item }}"
+          loop: "{{ blank_passwords.stdout_lines }}"
+          when: blank_passwords.stdout_lines | length > 0
+          tags:
+            - baseline
+            - passwords
+
+    - name: Harden SSH configuration
+      block:
+        - name: Include SSH hardening role
+          ansible.builtin.include_tasks: ../roles/tasks/ssh_hardening.yml
+      tags:
+        - ssh
+        - crypto
+        - hardening
+
+    - name: Configure firewall (UFW for Ubuntu/Debian)
+      block:
+        - name: Include UFW firewall role
+          ansible.builtin.include_tasks: ../roles/tasks/ufw_firewall.yml
+      when: ansible_os_family == "Debian"
+      tags:
+        - firewall
+        - ufw
+
+    - name: Configure fail2ban intrusion prevention
+      block:
+        - name: Include fail2ban role
+          ansible.builtin.include_tasks: ../roles/tasks/fail2ban.yml
+      tags:
+        - fail2ban
+        - ips
+
+    - name: Harden Docker (for docker_hosts)
+      block:
+        - name: Include Docker hardening role
+          ansible.builtin.include_tasks: ../roles/tasks/docker_hardening.yml
+      when: inventory_hostname in groups.get('docker_hosts', [])
+      tags:
+        - docker
+        - containers
+
+    - name: Disable root SSH login (CRITICAL - after verification)
+      block:
+        - name: Include disable root SSH role
+          ansible.builtin.include_tasks: ../roles/tasks/disable_root_ssh.yml
+      tags:
+        - disable_root
+        - ssh
+
+    - name: Configure SSH key-only authentication (ADVANCED - optional)
+      block:
+        - name: Include SSH key-only role
+          ansible.builtin.include_tasks: ../roles/tasks/ssh_key_only.yml
+      tags:
+        - ssh_keys
+        - never  # Must be explicitly called with --tags ssh_keys
+
+  post_tasks:
+    - name: Security hardening summary
+      ansible.builtin.debug:
+        msg: |
+          ═══════════════════════════════════════════════════════════
+          🔒 SECURITY HARDENING COMPLETE - {{ inventory_hostname }}
+          ═══════════════════════════════════════════════════════════
+          ✅ Baseline security controls applied
+          ✅ Firewall configured (if applicable)
+          ✅ Root SSH access managed
+          
+          ⚠️  IMPORTANT: Test SSH access as khing before logout!
+          
+          Verify with: ssh khing@{{ ansible_host }}
+          ═══════════════════════════════════════════════════════════

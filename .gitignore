@@ -1,0 +1,27 @@
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Python / env
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Ansible artifacts and secrets
+*.retry
+.ansible/
+.vault_pass.txt
+vault_pass.txt
+inventory/group_vars/all/khing.yml
+group_vars/all/khing.yml
+
+# Logs / misc
+*.log
+
+# Work-related directories (not part of homelab)
+Infrastructure-Services/
+
+# Warp AI context (project-specific)
+WARP.md

@@ -1,0 +1,135 @@
+---
+# CrowdSec install and config
+
+- name: Add CrowdSec repository key
+  ansible.builtin.apt_key:
+    url: https://packagecloud.io/crowdsec/crowdsec/gpgkey
+    state: present
+  become: true
+  when: ansible_os_family == "Debian"
+
+- name: Add CrowdSec repository
+  ansible.builtin.apt_repository:
+    repo: "deb https://packagecloud.io/crowdsec/crowdsec/{{ ansible_distribution | lower }}/ {{ ansible_distribution_release }} main"
+    state: present
+    filename: crowdsec
+  become: true
+  when: ansible_os_family == "Debian"
+
+- name: Install CrowdSec agent
+  ansible.builtin.apt:
+    name:
+      - crowdsec
+      - crowdsec-firewall-bouncer-iptables
+    state: present
+    update_cache: yes
+  become: true
+  when: ansible_os_family == "Debian"
+
+- name: Configure CrowdSec to monitor SSH logs
+  ansible.builtin.lineinfile:
+    path: /etc/crowdsec/acquis.yaml
+    line: |
+      ---
+      filenames:
+        - /var/log/auth.log
+        - /var/log/syslog
+      labels:
+        type: syslog
+    create: yes
+    mode: '0644'
+  become: true
+  notify: restart crowdsec
+
+- name: Install CrowdSec collections for common services
+  ansible.builtin.command:
+    cmd: "cscli collections install {{ item }}"
+  loop:
+    - crowdsecurity/linux
+    - crowdsecurity/sshd
+    - crowdsecurity/iptables
+    - crowdsecurity/http-cve
+  become: true
+  register: cscli_install
+  changed_when: "'installed successfully' in cscli_install.stdout"
+  failed_when: false
+
+- name: Install Docker collection (if docker_hosts)
+  ansible.builtin.command:
+    cmd: cscli collections install crowdsecurity/docker
+  when: inventory_hostname in groups.get('docker_hosts', [])
+  become: true
+  register: docker_collection
+  changed_when: "'installed successfully' in docker_collection.stdout"
+  failed_when: false
+
+- name: Install Nginx collection (if applicable)
+  ansible.builtin.command:
+    cmd: cscli collections install crowdsecurity/nginx
+  when: inventory_hostname in groups.get('docker_hosts', [])
+  become: true
+  register: nginx_collection
+  changed_when: "'installed successfully' in nginx_collection.stdout"
+  failed_when: false
+
+- name: Enable and start CrowdSec service
+  ansible.builtin.service:
+    name: crowdsec
+    state: started
+    enabled: yes
+  become: true
+
+- name: Enable and start CrowdSec firewall bouncer
+  ansible.builtin.service:
+    name: crowdsec-firewall-bouncer
+    state: started
+    enabled: yes
+  become: true
+
+- name: Get CrowdSec metrics
+  ansible.builtin.command: cscli metrics
+  register: crowdsec_metrics
+  changed_when: false
+  become: true
+  failed_when: false
+
+- name: Get CrowdSec decisions (active bans)
+  ansible.builtin.command: cscli decisions list
+  register: crowdsec_decisions
+  changed_when: false
+  become: true
+  failed_when: false
+
+- name: CrowdSec configuration summary
+  ansible.builtin.debug:
+    msg: |
+      ✅ CrowdSec Installed and Running
+      ══════════════════════════════════════════
+      Community threat intelligence: ENABLED
+      
+      Collections installed:
+      • Linux baseline
+      • SSH brute force protection
+      • HTTP CVE detection
+      {% if inventory_hostname in groups.get('docker_hosts', []) %}
+      • Docker container protection
+      • Nginx web server protection
+      {% endif %}
+      
+      Firewall bouncer: ACTIVE
+      Integration: fail2ban + CrowdSec working together
+      
+      {% if crowdsec_decisions.stdout %}
+      Current bans:
+      {{ crowdsec_decisions.stdout }}
+      {% else %}
+      No active bans (yet)
+      {% endif %}
+      
+      Useful commands:
+      • cscli metrics           # View detection stats
+      • cscli decisions list    # See active bans
+      • cscli alerts list       # View recent alerts
+      • cscli hub list          # Browse available parsers/scenarios
+      
+      💡 Consider enrolling in CrowdSec console for centralized management

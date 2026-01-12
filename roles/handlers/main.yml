@@ -1,0 +1,78 @@
+---
+# Ansible Handlers for FlamingoLab
+# Handlers run only once at the end of a play, even if notified multiple times
+
+- name: reload ssh
+  ansible.builtin.service:
+    name: "{{ 'ssh' if ansible_os_family == 'Debian' else 'sshd' }}"
+    state: reloaded
+  become: true
+  listen: "reload ssh"
+  when: not ansible_check_mode
+
+- name: restart ssh
+  ansible.builtin.service:
+    name: "{{ 'ssh' if ansible_os_family == 'Debian' else 'sshd' }}"
+    state: restarted
+  become: true
+  listen: "restart ssh"
+  when: not ansible_check_mode
+
+- name: reload ufw
+  community.general.ufw:
+    state: reloaded
+  become: true
+  listen: "reload ufw"
+  when: not ansible_check_mode
+
+- name: enable ufw
+  community.general.ufw:
+    state: enabled
+  become: true
+  listen: "enable ufw"
+  when: not ansible_check_mode
+
+- name: update tldr cache
+  ansible.builtin.command: tldr --update
+  become: false
+  listen: "update tldr"
+  failed_when: false
+
+- name: source zshrc
+  ansible.builtin.debug:
+    msg: |
+      ⚠️  Shell configuration updated!
+      Please run: exec zsh
+      Or logout and login again to apply changes.
+  listen: "source zshrc"
+
+- name: restart fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    state: restarted
+  become: true
+  listen: "restart fail2ban"
+  when: not ansible_check_mode
+
+- name: restart docker
+  ansible.builtin.service:
+    name: docker
+    state: restarted
+  become: true
+  listen: "restart docker"
+  when: not ansible_check_mode
+
+- name: reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: yes
+  become: true
+  listen: "reload systemd"
+  when: not ansible_check_mode
+
+- name: restart crowdsec
+  ansible.builtin.service:
+    name: crowdsec
+    state: restarted
+  become: true
+  listen: "restart crowdsec"
+  when: not ansible_check_mode

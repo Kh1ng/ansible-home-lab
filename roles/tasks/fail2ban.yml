@@ -1,0 +1,160 @@
+---
+# fail2ban - installation and configuration
+
+- name: Install fail2ban
+  ansible.builtin.package:
+    name: fail2ban
+    state: present
+  become: true
+
+- name: Ensure fail2ban configuration directory exists
+  ansible.builtin.file:
+    path: /etc/fail2ban/jail.d
+    state: directory
+    mode: '0755'
+  become: true
+
+- name: Configure fail2ban local settings
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/jail.local
+    content: |
+      [DEFAULT]
+      # Ban hosts for 1 hour (3600 seconds)
+      bantime = 3600
+      # Find attempts within 10 minutes
+      findtime = 600
+      # Ban after 5 failed attempts
+      maxretry = 5
+      # Email notifications (optional - configure sendmail/postfix)
+      destemail = root@localhost
+      sendername = Fail2Ban
+      action = %(action_)s
+      
+      # Ignore localhost and local network (adjust for your network)
+      ignoreip = 127.0.0.1/8 ::1 192.168.0.0/16
+    mode: '0644'
+  become: true
+  notify: restart fail2ban
+
+- name: Configure fail2ban - SSH protection
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/jail.d/sshd.local
+    content: |
+      [sshd]
+      enabled = true
+      port = ssh
+      logpath = %(sshd_log)s
+      backend = %(sshd_backend)s
+      maxretry = 3
+      bantime = 7200
+      findtime = 600
+    mode: '0644'
+  become: true
+  notify: restart fail2ban
+
+- name: Configure fail2ban - Docker exposed ports (if docker_hosts)
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/jail.d/docker-auth.local
+    content: |
+      [docker-auth]
+      enabled = true
+      port = 2375,2376
+      logpath = /var/log/docker.log
+      maxretry = 3
+      bantime = 14400
+      findtime = 600
+    mode: '0644'
+  become: true
+  when: inventory_hostname in groups.get('docker_hosts', [])
+  notify: restart fail2ban
+
+- name: Configure fail2ban - Nginx (if applicable)
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/jail.d/nginx-http-auth.local
+    content: |
+      [nginx-http-auth]
+      enabled = true
+      port = http,https
+      logpath = /var/log/nginx/error.log
+      maxretry = 5
+      
+      [nginx-noscript]
+      enabled = true
+      port = http,https
+      logpath = /var/log/nginx/access.log
+      maxretry = 6
+      
+      [nginx-badbots]
+      enabled = true
+      port = http,https
+      logpath = /var/log/nginx/access.log
+      maxretry = 2
+    mode: '0644'
+  become: true
+  when: 
+    - inventory_hostname in groups.get('docker_hosts', [])
+    - ansible_facts.services['nginx.service'] is defined
+  notify: restart fail2ban
+  ignore_errors: yes
+
+- name: Configure fail2ban - Rate limiting for game servers
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/jail.d/game-servers.local
+    content: |
+      # Custom jail for game servers
+      # Monitors connection attempts to game server ports
+      [game-server-flood]
+      enabled = true
+      port = 25565,27015,7777,19132
+      protocol = tcp
+      logpath = /var/log/syslog
+      maxretry = 20
+      bantime = 1800
+      findtime = 60
+    mode: '0644'
+  become: true
+  when: inventory_hostname in ['theocraft', 'necesse', 'SkyBlock']
+  notify: restart fail2ban
+
+- name: Add fail2ban handler to restart service
+  ansible.builtin.meta: flush_handlers
+  when: not ansible_check_mode
+
+- name: Enable and start fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    state: started
+    enabled: yes
+  become: true
+
+- name: Wait for fail2ban to initialize
+  ansible.builtin.pause:
+    seconds: 3
+
+- name: Check fail2ban status
+  ansible.builtin.command: fail2ban-client status
+  register: fail2ban_status
+  changed_when: false
+  become: true
+
+- name: fail2ban configuration summary
+  ansible.builtin.debug:
+    msg: |
+      ✅ fail2ban Configured and Running
+      ══════════════════════════════════════════
+      Active Jails:
+      {{ fail2ban_status.stdout }}
+      
+      Protection enabled for:
+      • SSH (max 3 attempts, 2hr ban)
+      {% if inventory_hostname in groups.get('docker_hosts', []) %}
+      • Docker ports (if exposed)
+      • Nginx (if running)
+      {% endif %}
+      {% if inventory_hostname in ['theocraft', 'necesse', 'SkyBlock'] %}
+      • Game server ports (flood protection)
+      {% endif %}
+      
+      Check status: sudo fail2ban-client status
+      Check jail: sudo fail2ban-client status sshd
+      Unban IP: sudo fail2ban-client set sshd unbanip <IP>
