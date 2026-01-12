@@ -3,9 +3,5 @@ ansible_user: khing
 ansible_become: true
 ansible_become_method: sudo
 
-# Hardcoded password (lab only)
-ansible_password: "REMOVED"
-ansible_become_password: "REMOVED"
-
 # Optional: silence hostkey prompts
 ansible_ssh_common_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
