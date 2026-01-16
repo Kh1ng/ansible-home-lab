@@ -1,3 +1,0 @@
-# Copy to inventory/group_vars/all/khing.yml, replace the hash, and encrypt with ansible-vault.
-# This hash corresponds to the demo password "REMOVED".
-khing_password_hash: "REMOVED"
