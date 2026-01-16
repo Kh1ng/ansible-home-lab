@@ -140,19 +140,18 @@
 - name: fail2ban configuration summary
   ansible.builtin.debug:
     msg: |
-      ✅ fail2ban Configured and Running
-      ══════════════════════════════════════════
+      fail2ban Configured and Running
       Active Jails:
       {{ fail2ban_status.stdout }}
       
       Protection enabled for:
-      • SSH (max 3 attempts, 2hr ban)
+      - SSH (max 3 attempts, 2hr ban)
       {% if inventory_hostname in groups.get('docker_hosts', []) %}
-      • Docker ports (if exposed)
-      • Nginx (if running)
+      - Docker ports (if exposed)
+      - Nginx (if running)
       {% endif %}
       {% if inventory_hostname in ['theocraft', 'necesse', 'SkyBlock'] %}
-      • Game server ports (flood protection)
+      - Game server ports (flood protection)
       {% endif %}
       
       Check status: sudo fail2ban-client status

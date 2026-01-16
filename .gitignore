@@ -14,8 +14,13 @@ venv/
 .ansible/
 .vault_pass.txt
 vault_pass.txt
+.vault_pass
 inventory/group_vars/all/khing.yml
+inventory/group_vars/all/vault.yml
 group_vars/all/khing.yml
+*.bak
+*.bak[0-9]
+*.backup.*
 
 # Logs / misc
 *.log
@@ -25,3 +30,4 @@ Infrastructure-Services/
 
 # Warp AI context (project-specific)
 WARP.md
+.vault_pass

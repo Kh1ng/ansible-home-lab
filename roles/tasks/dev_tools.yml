@@ -153,10 +153,10 @@
 - name: Dev tools installation summary
   ansible.builtin.debug:
     msg: |
-      ✅ Development tools installed ({{ pkg_mgr }})
-      • GNU Stow
-      • Neovim
-      • oh-my-zsh
-      • Git, curl, wget
-      • Ripgrep, fzf, fd
-      {{ '• Extra workstation tools' if is_workstation | default(false) else '• Minimal server profile' }}
+      Development tools installed ({{ pkg_mgr }})
+      - GNU Stow
+      - Neovim
+      - oh-my-zsh
+      - Git, curl, wget
+      - Ripgrep, fzf, fd
+      {{ '- Extra workstation tools' if is_workstation | default(false) else '- Minimal server profile' }}

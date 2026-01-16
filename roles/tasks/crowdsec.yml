@@ -103,17 +103,16 @@
 - name: CrowdSec configuration summary
   ansible.builtin.debug:
     msg: |
-      ✅ CrowdSec Installed and Running
-      ══════════════════════════════════════════
+      CrowdSec Installed and Running
       Community threat intelligence: ENABLED
       
       Collections installed:
-      • Linux baseline
-      • SSH brute force protection
-      • HTTP CVE detection
+      - Linux baseline
+      - SSH brute force protection
+      - HTTP CVE detection
       {% if inventory_hostname in groups.get('docker_hosts', []) %}
-      • Docker container protection
-      • Nginx web server protection
+      - Docker container protection
+      - Nginx web server protection
       {% endif %}
       
       Firewall bouncer: ACTIVE
@@ -127,9 +126,9 @@
       {% endif %}
       
       Useful commands:
-      • cscli metrics           # View detection stats
-      • cscli decisions list    # See active bans
-      • cscli alerts list       # View recent alerts
-      • cscli hub list          # Browse available parsers/scenarios
+      - cscli metrics           # View detection stats
+      - cscli decisions list    # See active bans
+      - cscli alerts list       # View recent alerts
+      - cscli hub list          # Browse available parsers/scenarios
       
-      💡 Consider enrolling in CrowdSec console for centralized management
+      Consider enrolling in CrowdSec console for centralized management

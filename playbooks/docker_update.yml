@@ -132,9 +132,7 @@
     - name: Docker update summary
       ansible.builtin.debug:
         msg: |
-          ═══════════════════════════════════════════════════════════
-          🐳 DOCKER UPDATE COMPLETE - {{ inventory_hostname }}
-          ═══════════════════════════════════════════════════════════
+          DOCKER UPDATE COMPLETE - {{ inventory_hostname }}
           Compose projects updated: {{ compose_files.files | length }}
           
           {% if image_prune is defined and image_prune.stdout %}
@@ -146,8 +144,7 @@
           
           Current Docker Disk Usage:
           {{ docker_df.stdout }}
-          ═══════════════════════════════════════════════════════════
           
-          💡 Tip: Check container logs after updates
+          Tip: Check container logs after updates
           docker compose logs -f (in project directory)
           docker logs <container_name>

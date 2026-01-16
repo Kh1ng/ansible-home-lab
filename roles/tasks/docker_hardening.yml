@@ -156,7 +156,7 @@
 - name: Warn if Docker socket exposed
   ansible.builtin.debug:
     msg: |
-      ⚠️  WARNING: Docker socket appears to be exposed on network!
+      WARNING: Docker socket appears to be exposed on network!
       {{ docker_socket_check.stdout }}
       
       This is a CRITICAL security risk. Consider:
@@ -198,20 +198,19 @@
 - name: Docker hardening summary
   ansible.builtin.debug:
     msg: |
-      ✅ Docker Security Hardened
-      ══════════════════════════════════════════
+      Docker Security Hardened
       Protections enabled:
-      • Inter-container communication: disabled (icc: false)
-      • User namespace remapping: enabled
-      • No new privileges: enabled
-      • Seccomp profile: custom restricted syscalls
-      • Log rotation: 10MB x 3 files
-      • Systemd hardening: enabled
+      - Inter-container communication: disabled (icc: false)
+      - User namespace remapping: enabled
+      - No new privileges: enabled
+      - Seccomp profile: custom restricted syscalls
+      - Log rotation: 10MB x 3 files
+      - Systemd hardening: enabled
       
       {% if "'2375' in docker_socket_check.stdout or '2376' in docker_socket_check.stdout" %}
-      ⚠️  Docker socket exposed - review firewall rules!
+      WARNING: Docker socket exposed - review firewall rules!
       {% else %}
-      ✅ Docker socket not exposed on network
+      Docker socket not exposed on network
       {% endif %}
       
       Check Docker info: docker info

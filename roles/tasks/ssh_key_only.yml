@@ -20,7 +20,7 @@
 - name: SAFETY CHECK - Fail if no SSH keys configured
   ansible.builtin.fail:
     msg: |
-      ❌ CRITICAL: No authorized_keys file found!
+      CRITICAL: No authorized_keys file found!
       
       You MUST add your SSH public key before disabling password auth.
       
@@ -36,7 +36,7 @@
 - name: SAFETY CHECK - Warn if authorized_keys seems empty
   ansible.builtin.debug:
     msg: |
-      ⚠️  WARNING: authorized_keys exists but may be empty or improperly formatted.
+      WARNING: authorized_keys exists but may be empty or improperly formatted.
       File size: {{ authorized_keys_check.stat.size }} bytes
       
       Ensure it contains valid SSH public keys before proceeding!
@@ -47,7 +47,7 @@
 - name: SAFETY CHECK - Show number of keys
   ansible.builtin.debug:
     msg: |
-      ✅ Found {{ (authorized_keys_content.content | b64decode).split('\n') | select | list | length }} SSH key(s) in authorized_keys
+      Found {{ (authorized_keys_content.content | b64decode).split('\n') | select | list | length }} SSH key(s) in authorized_keys
       
       Proceeding to disable password authentication...
   when: authorized_keys_check.stat.exists
@@ -119,16 +119,15 @@
 - name: SSH key-only authentication summary
   ansible.builtin.debug:
     msg: |
-      ✅ SSH Key-Only Authentication Configured
-      ══════════════════════════════════════════
+      SSH Key-Only Authentication Configured
       Authentication methods:
-      ✅ PubkeyAuthentication: yes
-      ❌ PasswordAuthentication: no
-      ❌ ChallengeResponseAuthentication: no
-      ❌ KerberosAuthentication: no
-      ❌ GSSAPIAuthentication: no
+      - PubkeyAuthentication: yes
+      - PasswordAuthentication: no
+      - ChallengeResponseAuthentication: no
+      - KerberosAuthentication: no
+      - GSSAPIAuthentication: no
       
-      ⚠️  CRITICAL: 
+      CRITICAL: 
       - Test SSH key login from another terminal NOW
       - Do NOT close your current SSH session until verified
       - If locked out, use PVE console to restore:

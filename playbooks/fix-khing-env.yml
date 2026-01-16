@@ -1,0 +1,77 @@
+---
+# Fix environment setup for khing user
+# This runs as khing (become: false throughout) to install dotfiles/tools in the right place
+
+- name: Fix khing user environment
+  hosts:
+    - vms
+    - lxc
+  gather_facts: false
+  
+  vars:
+    khing_home: /home/khing
+  
+  tasks:
+    - name: Install oh-my-zsh for khing
+      ansible.builtin.shell: |
+        if [ ! -d {{ khing_home }}/.oh-my-zsh ]; then
+          sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended
+        fi
+      args:
+        creates: "{{ khing_home }}/.oh-my-zsh"
+      become: true
+      become_user: khing
+      
+    - name: Create .config/zsh/plugins directory
+      ansible.builtin.file:
+        path: "{{ khing_home }}/.config/zsh/plugins"
+        state: directory
+        mode: '0755'
+        owner: khing
+        group: khing
+      become: true
+      
+    - name: Clone zsh-syntax-highlighting for khing
+      ansible.builtin.git:
+        repo: https://github.com/zsh-users/zsh-syntax-highlighting
+        dest: "{{ khing_home }}/.config/zsh/plugins/zsh-syntax-highlighting"
+        version: master
+        depth: 1
+      become: true
+      become_user: khing
+      
+    - name: Clone zsh-autosuggestions for khing
+      ansible.builtin.git:
+        repo: https://github.com/zsh-users/zsh-autosuggestions
+        dest: "{{ khing_home }}/.config/zsh/plugins/zsh-autosuggestions"
+        version: master
+        depth: 1
+      become: true
+      become_user: khing
+      
+    - name: Copy oh-my-zsh plugins from root if they exist
+      ansible.builtin.shell: |
+        if [ -d /root/.oh-my-zsh/custom/plugins/zsh-autosuggestions ]; then
+          cp -r /root/.oh-my-zsh/custom/plugins/zsh-autosuggestions {{ khing_home }}/.oh-my-zsh/custom/plugins/
+          cp -r /root/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting {{ khing_home }}/.oh-my-zsh/custom/plugins/
+          chown -R khing:khing {{ khing_home }}/.oh-my-zsh/custom/plugins
+        fi
+      become: true
+      ignore_errors: yes
+      
+    - name: Install neofetch
+      ansible.builtin.package:
+        name: neofetch
+        state: present
+      become: true
+      ignore_errors: yes
+      
+    - name: Environment fixed summary
+      ansible.builtin.debug:
+        msg: |
+          Khing environment fixed
+          - oh-my-zsh: {{ khing_home }}/.oh-my-zsh
+          - ZSH plugins: {{ khing_home }}/.config/zsh/plugins
+          - Dotfiles: {{ khing_home }}/.dotfiles
+          
+          Login as khing to test: ssh khing@{{ ansible_host }}

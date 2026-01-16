@@ -146,14 +146,14 @@
 - name: SSH hardening summary
   ansible.builtin.debug:
     msg: |
-      ✅ SSH Hardened with STIG-inspired settings:
-      • X11 Forwarding: disabled
-      • Empty passwords: disabled
-      • Strong ciphers: AES-256/128-GCM, ChaCha20-Poly1305
-      • Strong MACs: HMAC-SHA2-512/256 with ETM
-      • Strong Kex: Curve25519, ECDH-SHA2
-      • Protocol: SSH v2 only
-      • Max auth tries: 3
-      • Client alive: 300s (5 min)
+      SSH Hardened with STIG-inspired settings:
+      - X11 Forwarding: disabled
+      - Empty passwords: disabled
+      - Strong ciphers: AES-256/128-GCM, ChaCha20-Poly1305
+      - Strong MACs: HMAC-SHA2-512/256 with ETM
+      - Strong Kex: Curve25519, ECDH-SHA2
+      - Protocol: SSH v2 only
+      - Max auth tries: 3
+      - Client alive: 300s (5 min)
       
       SSH will reload to apply changes.

@@ -68,22 +68,19 @@
     - name: Environment setup complete
       ansible.builtin.debug:
         msg: |
-          ═══════════════════════════════════════════════════════════
-          ✅ ENVIRONMENT SETUP COMPLETE - {{ inventory_hostname }}
-          ═══════════════════════════════════════════════════════════
+          ENVIRONMENT SETUP COMPLETE - {{ inventory_hostname }}
           Profile: {{ 'Workstation' if is_workstation else 'Server' }}
           
           Installed:
-          • GNU Stow - dotfile management
-          • Neovim - {{ nvim_config_dir }}
-          • oh-my-zsh - {{ ansible_env.HOME }}/.oh-my-zsh
-          • Dotfiles - {{ dotfiles_dir }}
+          - GNU Stow - dotfile management
+          - Neovim - {{ nvim_config_dir }}
+          - oh-my-zsh - {{ ansible_env.HOME }}/.oh-my-zsh
+          - Dotfiles - {{ dotfiles_dir }}
           
-          ⚠️  IMPORTANT:
+          IMPORTANT:
           - Restart your shell or run: source ~/.zshrc
           - Neovim will install plugins on first launch
           
           Next steps:
-          • ssh {{ ansible_user }}@{{ ansible_host }}
-          • nvim  # First launch installs plugins
-          ═══════════════════════════════════════════════════════════
+          - ssh {{ ansible_user }}@{{ ansible_host }}
+          - nvim  # First launch installs plugins

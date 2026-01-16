@@ -41,7 +41,7 @@
 - name: source zshrc
   ansible.builtin.debug:
     msg: |
-      ⚠️  Shell configuration updated!
+      Shell configuration updated!
       Please run: exec zsh
       Or logout and login again to apply changes.
   listen: "source zshrc"

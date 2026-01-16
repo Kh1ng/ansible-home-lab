@@ -42,6 +42,13 @@
   become: true
   when: "'inactive' in (ufw_status.stdout | lower) or ufw_status.rc != 0"
 
+- name: Allow ICMP (ping)
+  community.general.ufw:
+    rule: allow
+    proto: icmp
+    comment: "ICMP - Allow ping"
+  become: true
+
 - name: Allow common services (if needed)
   community.general.ufw:
     rule: allow
@@ -83,12 +90,9 @@
 - name: UFW configuration summary
   ansible.builtin.debug:
     msg: |
-      ═══════════════════════════════════════════
-      🔥 UFW FIREWALL CONFIGURED
-      ═══════════════════════════════════════════
+      UFW FIREWALL CONFIGURED
       Status: {{ 'ACTIVE' if 'active' in (ufw_final_status.stdout | lower) else 'INACTIVE' }}
       SSH Port: {{ ssh_port.stdout | default('22') }} (ALLOWED)
       
       Current Rules:
       {{ ufw_final_status.stdout }}
-      ═══════════════════════════════════════════

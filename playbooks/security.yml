@@ -35,7 +35,7 @@
     - name: CRITICAL - Verify running as khing user
       ansible.builtin.fail:
         msg: |
-          ❌ NOT RUNNING AS KHING USER ❌
+          CRITICAL: NOT RUNNING AS KHING USER
           This playbook must run as the khing user to safely disable root access.
           Current user: {{ ansible_user | default('UNKNOWN') }}
           Run the khing.yml bootstrap playbook first.
@@ -54,7 +54,7 @@
     - name: CRITICAL - Fail if SSH not running
       ansible.builtin.fail:
         msg: |
-          ❌ SSH SERVICE NOT DETECTED ❌
+          CRITICAL: SSH SERVICE NOT DETECTED
           Cannot proceed with security hardening without confirmed SSH access.
           SSH service status: {{ services.ansible_facts.services.get('ssh.service', {}).get('state', 'NOT FOUND') }}
       when: >
@@ -64,11 +64,11 @@
     - name: Safety checks passed
       ansible.builtin.debug:
         msg: |
-          ✅ PRE-FLIGHT SAFETY CHECKS PASSED
-          • Running as: {{ ansible_user }}
-          • Sudo access: Confirmed
-          • SSH service: Running
-          • Ready for security hardening
+          PRE-FLIGHT SAFETY CHECKS PASSED
+          - Running as: {{ ansible_user }}
+          - Sudo access: Confirmed
+          - SSH service: Running
+          - Ready for security hardening
 
   tasks:
     - name: Security baseline configuration
@@ -108,7 +108,7 @@
 
         - name: Report blank password accounts
           ansible.builtin.debug:
-            msg: "⚠️  Locked account with blank password: {{ item }}"
+            msg: "WARNING: Locked account with blank password: {{ item }}"
           loop: "{{ blank_passwords.stdout_lines }}"
           when: blank_passwords.stdout_lines | length > 0
           tags:
@@ -170,14 +170,10 @@
     - name: Security hardening summary
       ansible.builtin.debug:
         msg: |
-          ═══════════════════════════════════════════════════════════
-          🔒 SECURITY HARDENING COMPLETE - {{ inventory_hostname }}
-          ═══════════════════════════════════════════════════════════
-          ✅ Baseline security controls applied
-          ✅ Firewall configured (if applicable)
-          ✅ Root SSH access managed
+          SECURITY HARDENING COMPLETE - {{ inventory_hostname }}
+          - Baseline security controls applied
+          - Firewall configured (if applicable)
+          - Root SSH access managed
           
-          ⚠️  IMPORTANT: Test SSH access as khing before logout!
-          
+          IMPORTANT: Test SSH access as khing before logout!
           Verify with: ssh khing@{{ ansible_host }}
-          ═══════════════════════════════════════════════════════════

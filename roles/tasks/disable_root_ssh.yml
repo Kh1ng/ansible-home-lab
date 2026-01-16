@@ -14,10 +14,10 @@
     that:
       - ansible_user == 'khing'
     fail_msg: |
-      ❌ ABORT: Not connected as khing user!
+      ABORT: Not connected as khing user!
       Current user: {{ ansible_user }}
       Cannot safely disable root SSH without khing access verified.
-    success_msg: "✓ Running as khing user"
+    success_msg: "Running as khing user"
 
 - name: PRE-CHECK - Test khing sudo access
   ansible.builtin.command: sudo -n id -u
@@ -40,9 +40,9 @@
     msg: |
       Current PermitRootLogin: {{ current_permit_root }}
       {% if current_permit_root == 'no' %}
-      ✓ Root SSH already disabled
+      Root SSH already disabled
       {% else %}
-      ⚠️  Root SSH currently: {{ current_permit_root }}
+      WARNING: Root SSH currently: {{ current_permit_root }}
       {% endif %}
 
 - name: Disable root SSH login
@@ -92,15 +92,13 @@
     - name: SUCCESS - Root SSH disabled
       ansible.builtin.debug:
         msg: |
-          ═══════════════════════════════════════════════════════
-          ✅ ROOT SSH LOGIN SUCCESSFULLY DISABLED
-          ═══════════════════════════════════════════════════════
-          • Backup created: /etc/ssh/sshd_config.backup.{{ ansible_date_time.epoch }}
-          • PermitRootLogin: no
-          • SSH service: reloaded (not restarted)
-          • khing access: VERIFIED
+          ROOT SSH LOGIN SUCCESSFULLY DISABLED
+          - Backup created: /etc/ssh/sshd_config.backup.{{ ansible_date_time.epoch }}
+          - PermitRootLogin: no
+          - SSH service: reloaded (not restarted)
+          - khing access: VERIFIED
           
-          ⚠️  IMPORTANT:
+          IMPORTANT:
           - Test SSH as khing from another terminal
           - Root can no longer SSH to this system
           - Root can still login via console/PVE
@@ -108,7 +106,6 @@
           To rollback if needed:
           sudo cp /etc/ssh/sshd_config.backup.{{ ansible_date_time.epoch }} /etc/ssh/sshd_config
           sudo systemctl reload {{ 'ssh' if ansible_os_family == 'Debian' else 'sshd' }}
-          ═══════════════════════════════════════════════════════
 
   rescue:
     - name: RESCUE - Restore backup sshd_config
@@ -130,7 +127,7 @@
     - name: RESCUE - Report failure
       ansible.builtin.fail:
         msg: |
-          ❌❌❌ ROOT SSH DISABLE FAILED - CONFIG RESTORED ❌❌❌
+          CRITICAL: ROOT SSH DISABLE FAILED - CONFIG RESTORED
           
           The SSH configuration change failed.
           The backup has been restored automatically.
@@ -140,5 +137,5 @@
 
 - name: Skip message when already disabled
   ansible.builtin.debug:
-    msg: "✓ Root SSH already disabled - no changes needed"
+    msg: "Root SSH already disabled - no changes needed"
   when: current_permit_root == 'no'

@@ -159,12 +159,12 @@
 - name: Dotfiles configuration summary
   ansible.builtin.debug:
     msg: |
-      ✅ Dotfiles configured
-      • Dotfiles: {{ dotfiles_dir }}
-      • Neovim config: {{ nvim_config_dir }}
-      • Profile: {{ 'Full (workstation)' if is_workstation | default(false) else 'Minimal (server)' }}
-      • Stow packages: {{ packages_to_stow | join(', ') if packages_to_stow is defined else 'none' }}
+      Dotfiles configured
+      - Dotfiles: {{ dotfiles_dir }}
+      - Neovim config: {{ nvim_config_dir }}
+      - Profile: {{ 'Full (workstation)' if is_workstation | default(false) else 'Minimal (server)' }}
+      - Stow packages: {{ packages_to_stow | join(', ') if packages_to_stow is defined else 'none' }}
       
-      ⚠️  Next steps:
+      Next steps:
       1. Restart your shell: exec zsh
       2. Launch nvim to install plugins (first time may take a moment)

@@ -1,7 +1,9 @@
 ---
 ansible_user: khing
+ansible_password: "{{ vault_ansible_password }}"
 ansible_become: true
 ansible_become_method: sudo
+ansible_become_password: "{{ vault_ansible_become_password }}"
 
 # Optional: silence hostkey prompts
 ansible_ssh_common_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
