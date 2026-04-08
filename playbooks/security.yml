@@ -2,8 +2,8 @@
 # Security hardening playbook for homelab infrastructure
 #
 # SAFETY PHILOSOPHY:
-#   - NEVER disable root access until khing is verified working
-#   - Always check khing can SSH and sudo before any destructive changes
+#   - NEVER disable root access until admin user is verified working
+#   - Always check admin user can SSH and sudo before any destructive changes
 #   - Fail loudly if prerequisites aren't met
 #   - Test on single hosts first, never run blindly on all systems
 #
@@ -32,16 +32,16 @@
         msg: "{{ inventory_hostname }} ({{ ansible_host }}) - OS: {{ ansible_distribution }} {{ ansible_distribution_version }}"
         verbosity: 1
 
-    - name: CRITICAL - Verify running as khing user
+    - name: CRITICAL - Verify running as configured admin user
       ansible.builtin.fail:
         msg: |
-          CRITICAL: NOT RUNNING AS KHING USER
-          This playbook must run as the khing user to safely disable root access.
+          CRITICAL: NOT RUNNING AS CONFIGURED ADMIN USER
+          This playbook must run as '{{ admin_username }}' to safely disable root access.
           Current user: {{ ansible_user | default('UNKNOWN') }}
           Run the khing.yml bootstrap playbook first.
-      when: ansible_user | default('') != 'khing'
+      when: ansible_user | default('') != admin_username
 
-    - name: CRITICAL - Verify khing can sudo without password
+    - name: CRITICAL - Verify admin user can sudo without password
       ansible.builtin.command: sudo -n true
       changed_when: false
       register: sudo_check
@@ -175,5 +175,5 @@
           - Firewall configured (if applicable)
           - Root SSH access managed
           
-          IMPORTANT: Test SSH access as khing before logout!
-          Verify with: ssh khing@{{ ansible_host }}
+          IMPORTANT: Test SSH access as {{ admin_username }} before logout!
+          Verify with: ssh {{ admin_username }}@{{ ansible_host }}

@@ -2,24 +2,24 @@
 # Disable Root SSH Login - WITH EXTREME SAFETY CHECKS
 #
 # This role will ONLY disable root SSH if:
-#   1. khing user can SSH successfully
-#   2. khing user has NOPASSWD sudo
+#   1. admin user can SSH successfully
+#   2. admin user has NOPASSWD sudo
 #   3. SSH service is running and healthy
 #   4. We can verify current SSH connection is working
 #
 # If ANY check fails, we abort immediately
 
-- name: PRE-CHECK - Verify we are connected as khing
+- name: PRE-CHECK - Verify we are connected as admin user
   ansible.builtin.assert:
     that:
-      - ansible_user == 'khing'
+      - ansible_user == admin_username
     fail_msg: |
-      ABORT: Not connected as khing user!
+      ABORT: Not connected as configured admin user!
       Current user: {{ ansible_user }}
-      Cannot safely disable root SSH without khing access verified.
-    success_msg: "Running as khing user"
+      Cannot safely disable root SSH without {{ admin_username }} access verified.
+    success_msg: "Running as {{ admin_username }}"
 
-- name: PRE-CHECK - Test khing sudo access
+- name: PRE-CHECK - Test admin sudo access
   ansible.builtin.command: sudo -n id -u
   register: sudo_test
   changed_when: false
@@ -85,8 +85,8 @@
       delegate_to: localhost
       become: false
 
-    - name: Verify khing can still connect
-      ansible.builtin.command: echo "khing access verified"
+    - name: Verify admin user can still connect
+      ansible.builtin.command: echo "{{ admin_username }} access verified"
       changed_when: false
 
     - name: SUCCESS - Root SSH disabled
@@ -96,10 +96,10 @@
           - Backup created: /etc/ssh/sshd_config.backup.{{ ansible_date_time.epoch }}
           - PermitRootLogin: no
           - SSH service: reloaded (not restarted)
-          - khing access: VERIFIED
+          - {{ admin_username }} access: VERIFIED
           
           IMPORTANT:
-          - Test SSH as khing from another terminal
+          - Test SSH as {{ admin_username }} from another terminal
           - Root can no longer SSH to this system
           - Root can still login via console/PVE
           

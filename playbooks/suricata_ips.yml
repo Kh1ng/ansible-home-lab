@@ -1,0 +1,264 @@
+---
+# Suricata IPS integration for Proxmox firewall-managed guests.
+#
+# What this playbook does:
+# 1) Installs and enables Suricata on Proxmox nodes.
+# 2) Ensures nfnetlink_queue is loaded now and on reboot.
+# 3) Sets NFQUEUE default in /etc/default/suricata.
+# 4) Enables ips + ips_queues for selected VM/LXC firewall files.
+#
+# Usage:
+#   ansible-playbook playbooks/suricata_ips.yml
+#   ansible-playbook playbooks/suricata_ips.yml --limit pve_nodes
+#
+# Optional overrides:
+#   -e 'suricata_ips_targets=["gitlab","SkyBlock"]'
+#   -e suricata_ips_queues=0
+#   -e suricata_nfqueue_default=0
+#   -e suricata_daily_report_enabled=true
+#   -e suricata_daily_report_email_to=ops@example.com
+
+- name: Suricata IPS - Configure Proxmox nodes
+  hosts:
+    - pve_nodes
+  gather_facts: true
+
+  vars_files:
+    - ../inventory/group_vars/all.yml
+
+  tasks:
+    - name: Install Suricata package
+      ansible.builtin.apt:
+        name: suricata
+        state: present
+        update_cache: true
+      become: true
+
+    - name: Ensure NFQUEUE module loads at boot
+      ansible.builtin.lineinfile:
+        path: /etc/modules
+        regexp: '^{{ suricata_nfqueue_module }}$'
+        line: '{{ suricata_nfqueue_module }}'
+        create: true
+        mode: '0644'
+      become: true
+
+    - name: Load NFQUEUE module now
+      ansible.builtin.command: modprobe {{ suricata_nfqueue_module }}
+      become: true
+      changed_when: false
+
+    - name: Configure Suricata default NFQUEUE value
+      ansible.builtin.lineinfile:
+        path: /etc/default/suricata
+        regexp: '^NFQUEUE='
+        line: 'NFQUEUE={{ suricata_nfqueue_default }}'
+        create: true
+        mode: '0644'
+      become: true
+
+    - name: Ensure Suricata service is enabled and running
+      ansible.builtin.service:
+        name: suricata
+        state: started
+        enabled: true
+      become: true
+
+    - name: Optional daily Suricata report/email setup
+      when: suricata_daily_report_enabled | bool
+      block:
+        - name: Validate daily report email recipient is configured
+          ansible.builtin.assert:
+            that:
+              - suricata_daily_report_email_to | length > 0
+            fail_msg: >-
+              suricata_daily_report_enabled=true requires suricata_daily_report_email_to
+              (for example: -e suricata_daily_report_email_to=ops@example.com)
+
+        - name: Install mail client for report delivery
+          ansible.builtin.apt:
+            name: bsd-mailx
+            state: present
+            update_cache: true
+          become: true
+
+        - name: Install daily Suricata report script
+          ansible.builtin.copy:
+            dest: /usr/local/sbin/suricata-daily-report.sh
+            mode: '0755'
+            content: |
+              #!/usr/bin/env bash
+              set -euo pipefail
+
+              report_date="$(date -u -d 'yesterday' +%F)"
+              generated_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+              eve_log="/var/log/suricata/eve.json"
+              latest_report="/var/log/suricata/daily-report-latest.txt"
+              tmp_report="$(mktemp)"
+
+              trap 'rm -f "$tmp_report"' EXIT
+
+              {
+                echo "Suricata Daily Report"
+                echo "Host: {{ inventory_hostname }}"
+                echo "Report Date (UTC): ${report_date}"
+                echo "Generated At (UTC): ${generated_at}"
+                echo
+
+                if [[ -f "$eve_log" ]]; then
+                  alerts="$(grep '"timestamp":"'"${report_date}"'T' "$eve_log" | grep -c '"event_type":"alert"' || true)"
+                  drops="$(grep '"timestamp":"'"${report_date}"'T' "$eve_log" | grep -c '"event_type":"drop"' || true)"
+                  echo "Alerts: ${alerts}"
+                  echo "Drops: ${drops}"
+                else
+                  echo "eve.json not found at ${eve_log}"
+                fi
+
+                echo
+                echo "Last 20 Suricata journal lines:"
+                journalctl -u suricata --since '24 hours ago' --no-pager -n 20 || true
+              } > "$tmp_report"
+
+              cp "$tmp_report" "$latest_report"
+              mail -s "Suricata daily report ({{ inventory_hostname }}) ${report_date}" \
+                -a "From: {{ suricata_daily_report_email_from }}" \
+                "{{ suricata_daily_report_email_to }}" < "$tmp_report"
+          become: true
+
+        - name: Schedule daily Suricata report cron job
+          ansible.builtin.cron:
+            name: suricata_daily_report
+            user: root
+            minute: '{{ suricata_daily_report_minute }}'
+            hour: '{{ suricata_daily_report_hour }}'
+            job: /usr/local/sbin/suricata-daily-report.sh
+          become: true
+
+- name: Suricata IPS - Enable guest firewall IPS rules
+  hosts:
+    - pve_nodes
+  gather_facts: false
+
+  vars_files:
+    - ../inventory/group_vars/all.yml
+
+  tasks:
+    - name: Build target guest host list
+      ansible.builtin.set_fact:
+        suricata_guest_hosts: >-
+          {{
+            (suricata_ips_targets | length > 0)
+            | ternary(
+                suricata_ips_targets,
+                (suricata_ips_target_groups | map('extract', groups) | list | flatten | unique)
+              )
+          }}
+      run_once: true
+
+    - name: Fail if no guest targets were resolved
+      ansible.builtin.assert:
+        that:
+          - suricata_guest_hosts | length > 0
+        fail_msg: >-
+          No guest targets resolved for Suricata IPS. Check suricata_ips_targets
+          or suricata_ips_target_groups.
+      run_once: true
+
+    - name: Validate explicit target names exist in inventory
+      ansible.builtin.set_fact:
+        suricata_invalid_targets: '{{ suricata_ips_targets | difference(groups["all"] | default([])) }}'
+      when: suricata_ips_targets | length > 0
+      run_once: true
+
+    - name: Fail when explicit targets are not in inventory
+      ansible.builtin.assert:
+        that:
+          - suricata_invalid_targets | default([]) | length == 0
+        fail_msg: 'Invalid suricata_ips_targets not found in inventory: {{ suricata_invalid_targets | join(", ") }}'
+      when: suricata_ips_targets | length > 0
+      run_once: true
+
+    - name: Initialize target classification lists
+      ansible.builtin.set_fact:
+        suricata_targets_with_vmid: []
+        suricata_targets_missing_vmid: []
+      run_once: true
+
+    - name: Classify targets that include vmid
+      ansible.builtin.set_fact:
+        suricata_targets_with_vmid: '{{ suricata_targets_with_vmid + [item] }}'
+      loop: '{{ suricata_guest_hosts }}'
+      when: hostvars[item].vmid is defined
+      run_once: true
+
+    - name: Classify targets missing vmid
+      ansible.builtin.set_fact:
+        suricata_targets_missing_vmid: '{{ suricata_targets_missing_vmid + [item] }}'
+      loop: '{{ suricata_guest_hosts }}'
+      when: hostvars[item].vmid is not defined
+      run_once: true
+
+    - name: Fail if no vmid-backed targets are available
+      ansible.builtin.assert:
+        that:
+          - suricata_targets_with_vmid | length > 0
+        fail_msg: >-
+          Suricata targets resolved, but none have vmid in inventory.
+          Add vmid values or set suricata_ips_targets to valid VM/LXC hosts.
+      run_once: true
+
+    - name: Ensure firewall file exists for each target VM/LXC
+      ansible.builtin.file:
+        path: /etc/pve/firewall/{{ hostvars[item].vmid }}.fw
+        state: touch
+        mode: '0640'
+      loop: '{{ suricata_targets_with_vmid }}'
+      become: true
+      run_once: true
+
+    - name: Ensure [OPTIONS] section exists
+      ansible.builtin.lineinfile:
+        path: /etc/pve/firewall/{{ hostvars[item].vmid }}.fw
+        regexp: '^\[OPTIONS\]$'
+        line: '[OPTIONS]'
+        insertbefore: BOF
+      loop: '{{ suricata_targets_with_vmid }}'
+      become: true
+      run_once: true
+
+    - name: Enable IPS for each target VM/LXC
+      ansible.builtin.lineinfile:
+        path: /etc/pve/firewall/{{ hostvars[item].vmid }}.fw
+        regexp: '^ips:\s*'
+        line: 'ips: 1'
+        insertafter: '^\[OPTIONS\]$'
+      loop: '{{ suricata_targets_with_vmid }}'
+      become: true
+      run_once: true
+
+    - name: Set IPS queue for each target VM/LXC
+      ansible.builtin.lineinfile:
+        path: /etc/pve/firewall/{{ hostvars[item].vmid }}.fw
+        regexp: '^ips_queues:\s*'
+        line: 'ips_queues: {{ suricata_ips_queues }}'
+        insertafter: '^ips:\s*1$'
+      loop: '{{ suricata_targets_with_vmid }}'
+      become: true
+      run_once: true
+
+    - name: Report guests skipped due to missing vmid
+      ansible.builtin.debug:
+        msg: 'Skipped (no vmid): {{ suricata_targets_missing_vmid | join(", ") }}'
+      when: suricata_targets_missing_vmid | length > 0
+      run_once: true
+
+    - name: Suricata IPS summary
+      ansible.builtin.debug:
+        msg: |
+          SURICATA IPS CONFIGURATION COMPLETE
+          - Targets requested: {{ suricata_guest_hosts | join(', ') }}
+          - Targets updated: {{ suricata_targets_with_vmid | join(', ') }}
+          - Targets missing vmid: {{ suricata_targets_missing_vmid | join(', ') if (suricata_targets_missing_vmid | length > 0) else 'none' }}
+          - IPS queue value: {{ suricata_ips_queues }}
+          - Suricata NFQUEUE default: {{ suricata_nfqueue_default }}
+      run_once: true

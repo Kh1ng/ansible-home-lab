@@ -1,2 +1,2 @@
-ansible_user: khing
+ansible_user: "{{ admin_username }}"
 ansible_become: true

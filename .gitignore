@@ -17,6 +17,7 @@ vault_pass.txt
 .vault_pass
 inventory/group_vars/all/khing.yml
 inventory/group_vars/all/vault.yml
+inventory/group_vars/all/smtp_vault.yml
 group_vars/all/khing.yml
 *.bak
 *.bak[0-9]

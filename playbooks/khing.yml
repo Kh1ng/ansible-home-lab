@@ -1,15 +1,15 @@
 ---
-# Bootstrap the interactive admin user (khing) on targets.
+# Bootstrap the interactive admin user on targets.
 #
 # Policy:
-#   - Prefer connecting as khing.
-#   - Only fall back to root when khing does NOT exist on the target.
-#   - If khing exists but SSH as khing fails, that is a REAL failure (bad creds / key-only / password auth off).
-#   - If neither khing nor root can SSH, Ansible can't help; fail that host.
+#   - Prefer connecting as the configured admin user.
+#   - Only fall back to root when the admin user does NOT exist on the target.
+#   - If admin user exists but SSH as admin user fails, that is a REAL failure (bad creds / key-only / password auth off).
+#   - If neither admin user nor root can SSH, Ansible can't help; fail that host.
 #
 # This playbook is intentionally loud on real problems and avoids "...ignoring" spam.
 
-- name: Bootstrap khing (user + password + sudo)
+- name: Bootstrap admin user (user + password + sudo)
   hosts:
     - vms
     - lxc
@@ -19,6 +19,9 @@
     - ../inventory/group_vars/all.yml
     - ../inventory/group_vars/all/khing.yml
 
+  vars:
+    bootstrap_admin_password_hash: "{{ admin_password_hash | default(khing_password_hash | default('')) }}"
+
   pre_tasks:
     - name: Connection summary (verbosity 1)
       ansible.builtin.debug:
@@ -26,7 +29,7 @@
         verbosity: 1
       changed_when: false
 
-    # 1) Try as khing (or whatever ansible_user is set to)
+    # 1) Try as configured admin user (or whatever ansible_user is set to)
     - name: Probe SSH as current user
       ansible.builtin.ping:
       register: ping_primary
@@ -35,11 +38,11 @@
 
     - name: Mark primary connection success
       ansible.builtin.set_fact:
-        bootstrap_connected_as: "{{ ansible_user | default('khing') }}"
+        bootstrap_connected_as: "{{ ansible_user | default(admin_username) }}"
       when: ping_primary is succeeded
       changed_when: false
 
-    # 2) If primary failed, try root. But we only ACCEPT root if khing does not exist.
+    # 2) If primary failed, try root. But we only ACCEPT root if admin user does not exist.
     - name: Attempt root SSH when primary failed
       when: ping_primary is failed
       block:
@@ -54,30 +57,30 @@
         - name: Fail if even root cannot SSH
           ansible.builtin.fail:
             msg: >-
-              Cannot SSH as '{{ ansible_user | default('khing') }}' OR as root.
+              Cannot SSH as '{{ ansible_user | default(admin_username) }}' OR as root.
               This host is not bootstrappable via Ansible until SSH is fixed.
           when: ping_root is failed
 
-        - name: Check whether khing exists (root connected)
-          ansible.builtin.command: getent passwd khing
+        - name: Check whether admin user exists (root connected)
+          ansible.builtin.command: getent passwd {{ admin_username }}
           vars:
             ansible_user: root
-          register: khing_getent
+          register: admin_getent
           changed_when: false
           failed_when: false
 
-        - name: Fail when khing exists but khing SSH failed (credentials/sshd policy issue)
+        - name: Fail when admin user exists but admin SSH failed (credentials/sshd policy issue)
           ansible.builtin.fail:
             msg: >-
-              SSH as khing failed, but the user exists on this host.
-              Fix khing SSH (wrong password, missing/incorrect key, PasswordAuthentication off, etc.).
+              SSH as {{ admin_username }} failed, but the user exists on this host.
+              Fix {{ admin_username }} SSH (wrong password, missing/incorrect key, PasswordAuthentication off, etc.).
               Root fallback is NOT used in this case.
-          when: khing_getent.rc == 0
+          when: admin_getent.rc == 0
 
-        - name: Mark we are bootstrapping via root (khing does not exist)
+        - name: Mark we are bootstrapping via root (admin user does not exist)
           ansible.builtin.set_fact:
             bootstrap_connected_as: root
-          when: khing_getent.rc != 0
+          when: admin_getent.rc != 0
           changed_when: false
 
     - name: Connected user (verbosity 1)
@@ -88,7 +91,7 @@
 
     - name: Ensure remote tmp dir exists (no sudo)
       ansible.builtin.file:
-        path: "{{ ansible_remote_tmp | default('/tmp/.ansible-' ~ (ansible_user | default('khing')) ~ '/tmp') }}"
+        path: "{{ ansible_remote_tmp | default('/tmp/.ansible-' ~ (ansible_user | default(admin_username)) ~ '/tmp') }}"
         state: directory
         mode: "0700"
       become: false
@@ -128,13 +131,21 @@
           when: become_probe.stdout | default('') != '0'
 
   tasks:
-    - name: Ensure khing user exists (and has a password)
+    - name: Ensure admin password hash is available
+      ansible.builtin.assert:
+        that:
+          - bootstrap_admin_password_hash | length > 0
+        fail_msg: >-
+          Missing admin password hash. Set admin_password_hash (preferred)
+          or khing_password_hash in encrypted group vars.
+
+    - name: Ensure admin user exists (and has a password)
       ansible.builtin.user:
-        name: khing
+        name: "{{ admin_username }}"
         state: present
         shell: /bin/bash
         create_home: true
-        password: "{{ khing_password_hash }}"
+        password: "{{ bootstrap_admin_password_hash }}"
         update_password: on_create
       become: true
       when:
@@ -142,12 +153,12 @@
         - sudo_works is defined
         - sudo_works.rc == 0
 
-    - name: Ensure khing has sudo (sudoers.d)
+    - name: Ensure admin user has sudo (sudoers.d)
       ansible.builtin.copy:
-        dest: /etc/sudoers.d/khing
+        dest: /etc/sudoers.d/{{ admin_username }}
         mode: "0440"
         content: |
-          khing ALL=(ALL) NOPASSWD:ALL
+          {{ admin_username }} ALL=(ALL) NOPASSWD:ALL
         validate: visudo -cf %s
       become: true
       when:
@@ -155,11 +166,11 @@
         - sudo_works is defined
         - sudo_works.rc == 0
 
-    - name: Confirm khing can sudo (non-interactive)
+    - name: Confirm admin user can sudo (non-interactive)
       ansible.builtin.command: sudo -n true
       become: false
       vars:
-        ansible_user: khing
+        ansible_user: "{{ admin_username }}"
       changed_when: false
       when:
         - (sudo_exists.stdout | trim) == "yes"

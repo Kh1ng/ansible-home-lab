@@ -20,7 +20,7 @@
     # Find docker-compose files
     compose_search_paths:
       - /opt
-      - /home/khing
+      - /home/{{ admin_username }}
       - /root
 
   pre_tasks:

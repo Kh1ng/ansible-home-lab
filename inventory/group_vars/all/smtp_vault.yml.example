@@ -1,0 +1,11 @@
+# Copy to inventory/group_vars/all/smtp_vault.yml and encrypt with ansible-vault.
+# Example:
+#   cp inventory/group_vars/all/smtp_vault.yml.example inventory/group_vars/all/smtp_vault.yml
+#   ansible-vault encrypt inventory/group_vars/all/smtp_vault.yml
+
+smtp_relay_username: "your-proton-smtp-username"
+# Preferred for Proton SMTP:
+smtp_relay_token: "your-proton-smtp-token"
+
+# Backward compatible alias (optional):
+# smtp_relay_password: "your-proton-smtp-token"

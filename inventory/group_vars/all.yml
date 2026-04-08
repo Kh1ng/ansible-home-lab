@@ -1,5 +1,8 @@
 ---
-ansible_user: khing
+# Global admin identity
+admin_username: "khing"
+
+ansible_user: "{{ admin_username }}"
 ansible_password: "{{ vault_ansible_password }}"
 ansible_become: true
 ansible_become_method: sudo
@@ -7,3 +10,38 @@ ansible_become_password: "{{ vault_ansible_become_password }}"
 
 # Optional: silence hostkey prompts
 ansible_ssh_common_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+
+# Global contact defaults
+admin_email: ""
+alerts_email_from: "alerts@localhost"
+
+# Global SMTP relay configuration (non-secret values)
+smtp_relay_enabled: false
+smtp_relay_host: "smtp.protonmail.ch"
+smtp_relay_port: 587
+smtp_relay_starttls: true
+smtp_relay_auth: true
+smtp_relay_from: "{{ alerts_email_from }}"
+smtp_relay_to_default: "{{ admin_email }}"
+
+# Service-specific notification defaults
+security_alert_email_to: "{{ smtp_relay_to_default }}"
+
+# Suricata IPS defaults (Proxmox)
+# Override these per-host/per-group as needed.
+suricata_nfqueue_module: nfnetlink_queue
+suricata_nfqueue_default: 0
+suricata_ips_queues: 0
+
+# If empty, all hosts in suricata_ips_target_groups with a defined vmid are enabled.
+suricata_ips_targets: []
+suricata_ips_target_groups:
+  - vms
+  - lxc
+
+# Optional daily report/email (disabled by default)
+suricata_daily_report_enabled: false
+suricata_daily_report_email_to: "{{ admin_email }}"
+suricata_daily_report_email_from: "{{ alerts_email_from }}"
+suricata_daily_report_hour: "07"
+suricata_daily_report_minute: "15"

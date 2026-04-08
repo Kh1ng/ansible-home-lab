@@ -1,0 +1,117 @@
+---
+# Configure outbound SMTP relay for managed hosts using msmtp.
+#
+# This playbook installs msmtp, configures /etc/msmtprc using vaulted credentials,
+# and enables the sendmail interface so services can send mail programmatically.
+#
+# Usage:
+#   ansible-playbook playbooks/smtp_relay.yml
+#   ansible-playbook playbooks/smtp_relay.yml -e smtp_relay_enabled=true
+#   ansible-playbook playbooks/smtp_relay.yml -e smtp_send_test_email=true
+
+- name: SMTP relay configuration
+  hosts:
+    - pve_nodes
+    - vms
+    - lxc
+  gather_facts: true
+
+  vars_files:
+    - ../inventory/group_vars/all.yml
+
+  tasks:
+    - name: Skip message when SMTP relay automation is disabled
+      ansible.builtin.debug:
+        msg: 'smtp_relay_enabled=false, skipping SMTP relay configuration on {{ inventory_hostname }}.'
+      when: not smtp_relay_enabled | bool
+
+    - name: Configure SMTP relay
+      when: smtp_relay_enabled | bool
+      block:
+        - name: Validate required SMTP inputs
+          ansible.builtin.assert:
+            that:
+              - smtp_relay_host | length > 0
+              - smtp_relay_port | int > 0
+              - smtp_relay_from | length > 0
+              - smtp_relay_auth | bool == false or (smtp_relay_username is defined and smtp_relay_username | length > 0)
+              - smtp_relay_auth | bool == false or ((smtp_relay_token | default(smtp_relay_password | default(''))) | length > 0)
+            fail_msg: >-
+              Missing required SMTP relay variables. Ensure non-secret values are in
+              inventory/group_vars/all.yml and secrets are in a vaulted file
+              (for example inventory/group_vars/all/smtp_vault.yml).
+
+        - name: Install SMTP relay packages
+          ansible.builtin.apt:
+            name:
+              - msmtp
+              - msmtp-mta
+              - bsd-mailx
+              - ca-certificates
+            state: present
+            update_cache: true
+          become: true
+          when: ansible_os_family == 'Debian'
+
+        - name: Configure global msmtp relay
+          ansible.builtin.copy:
+            dest: /etc/msmtprc
+            mode: '0600'
+            owner: root
+            group: root
+            content: |
+              defaults
+              auth {{ 'on' if smtp_relay_auth | bool else 'off' }}
+              tls on
+              tls_starttls {{ 'on' if smtp_relay_starttls | bool else 'off' }}
+              tls_trust_file /etc/ssl/certs/ca-certificates.crt
+              logfile /var/log/msmtp.log
+
+              account default
+              host {{ smtp_relay_host }}
+              port {{ smtp_relay_port }}
+              from {{ smtp_relay_from }}
+              {% if smtp_relay_auth | bool %}
+              user {{ smtp_relay_username }}
+              password {{ smtp_relay_token | default(smtp_relay_password) }}
+              {% endif %}
+          become: true
+
+        - name: Configure mailx to use msmtp sendmail interface
+          ansible.builtin.copy:
+            dest: /etc/mail.rc
+            mode: '0644'
+            owner: root
+            group: root
+            content: |
+              set sendmail="/usr/bin/msmtp -t"
+              set from={{ smtp_relay_from }}
+          become: true
+
+        - name: Ensure msmtp log file exists
+          ansible.builtin.file:
+            path: /var/log/msmtp.log
+            state: touch
+            mode: '0640'
+            owner: root
+            group: adm
+          become: true
+
+        - name: Optional SMTP test email
+          ansible.builtin.shell: |
+            printf 'SMTP relay test from %s on %s\n' '{{ inventory_hostname }}' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" | \
+              mail -s 'SMTP relay test ({{ inventory_hostname }})' '{{ smtp_relay_to_default }}'
+          become: true
+          changed_when: true
+          when:
+            - smtp_send_test_email | default(false) | bool
+            - smtp_relay_to_default | length > 0
+
+        - name: SMTP relay summary
+          ansible.builtin.debug:
+            msg: |
+              SMTP RELAY CONFIGURED - {{ inventory_hostname }}
+              - Relay: {{ smtp_relay_host }}:{{ smtp_relay_port }}
+              - Auth enabled: {{ smtp_relay_auth }}
+              - From: {{ smtp_relay_from }}
+              - Default recipient: {{ smtp_relay_to_default | default('unset') }}

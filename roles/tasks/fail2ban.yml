@@ -25,10 +25,11 @@
       findtime = 600
       # Ban after 5 failed attempts
       maxretry = 5
-      # Email notifications (optional - configure sendmail/postfix)
-      destemail = root@localhost
+      # Email notifications (optional - configure smtp_relay playbook)
+      destemail = {{ security_alert_email_to | default('root@localhost') }}
+      sender = {{ smtp_relay_from | default('root@localhost') }}
       sendername = Fail2Ban
-      action = %(action_)s
+      action = {{ '%(action_mwl)s' if (smtp_relay_enabled | bool and (security_alert_email_to | default('') | length > 0)) else '%(action_)s' }}
       
       # Ignore localhost and local network (adjust for your network)
       ignoreip = 127.0.0.1/8 ::1 192.168.0.0/16

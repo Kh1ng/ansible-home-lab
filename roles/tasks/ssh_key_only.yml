@@ -4,7 +4,7 @@
 #
 # CRITICAL: Only run this AFTER ensuring your SSH key is in authorized_keys!
 
-- name: SAFETY CHECK - Verify SSH key exists for khing user
+- name: SAFETY CHECK - Verify SSH key exists for admin user
   ansible.builtin.stat:
     path: "{{ ansible_env.HOME }}/.ssh/authorized_keys"
   register: authorized_keys_check

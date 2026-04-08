@@ -19,15 +19,14 @@ This repository contains Ansible playbooks and roles for provisioning, securing,
 - **Jellyfin**: Media server with *arr stack (Sonarr, Radarr, Prowlarr, Jellyseerr)
 - **AppFlowy**: Collaboration platform
 - **Supabase**: Backend-as-a-Service platform
-- **Hydroxide**: ProtonMail bridge for SMTP/IMAP
 
 ## Playbooks
 
 ### Core Playbooks
 
 #### khing.yml
-Bootstrap the admin user (`khing`) with sudo access on all targets.
-- Intelligent connection fallback (khing -> root)
+Bootstrap the admin user (configured via `admin_username`) with sudo access on all targets.
+- Intelligent connection fallback (admin user -> root)
 - Creates user with NOPASSWD sudo
 - Validates SSH and sudo access
 
@@ -72,10 +71,53 @@ Update Docker containers across docker_hosts.
 ansible-playbook playbooks/docker_update.yml
 ```
 
+#### suricata_ips.yml
+Enable Suricata IPS integration for Proxmox guests.
+- Installs Suricata on `pve_nodes`
+- Loads `nfnetlink_queue` now and persists it across reboots
+- Configures `NFQUEUE` in `/etc/default/suricata`
+- Writes `ips: 1` and `ips_queues` in `/etc/pve/firewall/<VMID>.fw`
+- Fails loudly when no targets resolve or explicit target names are invalid
+
+```bash
+ansible-playbook playbooks/suricata_ips.yml
+ansible-playbook playbooks/suricata_ips.yml -e 'suricata_ips_targets=["gitlab","SkyBlock"]'
+ansible-playbook playbooks/suricata_ips.yml -e suricata_ips_queues=0
+```
+
+#### smtp_relay.yml
+Configure outbound SMTP relay on managed hosts using Proton SMTP credentials.
+- Installs and configures `msmtp` + `mailx`
+- Uses Ansible vars + vaulted credentials (no secrets in git)
+- Enables service-generated mail (fail2ban, reports, etc.)
+
+```bash
+ansible-playbook playbooks/smtp_relay.yml -e smtp_relay_enabled=true
+```
+
+Optional daily report email:
+```bash
+ansible-playbook playbooks/suricata_ips.yml \
+    -e suricata_daily_report_enabled=true \
+    -e suricata_daily_report_email_to=ops@example.com
+```
+
+Global contact vars (recommended in `inventory/group_vars/all.yml`):
+```yaml
+admin_username: "opsadmin"
+admin_email: "ops@example.com"
+alerts_email_from: "alerts@homelab.local"
+```
+
+Then Suricata reporting can reuse those defaults without extra `-e` values:
+```bash
+ansible-playbook playbooks/suricata_ips.yml -e suricata_daily_report_enabled=true
+```
+
 ### Utility Playbooks
 
 #### fix-khing-env.yml
-Repair environment setup for the khing user (installs oh-my-zsh, plugins, tools).
+Repair environment setup for the configured admin user (installs oh-my-zsh, plugins, tools).
 
 ## Inventory Structure
 
@@ -106,11 +148,12 @@ inventory/
 ### Hardening Controls
 - **SSH**: Protocol 2 only, strong ciphers (AES-256-GCM, ChaCha20), disable root/password login
 - **Firewall**: UFW with default deny incoming, allow SSH/essential services
-- **IPS**: fail2ban with email notifications via Hydroxide
+- **IPS**: fail2ban with optional SMTP email notifications
 - **Updates**: Automated security patching (configurable)
 
 ### STIG Compliance
 Security controls adapted from Ubuntu 24.04 STIG:
+- Reference: https://stigaview.com/products/ubuntu2404/v1r1/
 - Disable insecure services (telnet, rsh)
 - Lock accounts with blank passwords
 - Strong SSH cryptography
@@ -163,18 +206,32 @@ Key settings in `ansible.cfg`:
 
 ## SMTP Configuration
 
-Hydroxide provides SMTP/IMAP bridge for ProtonMail:
-- **Host**: 192.168.5.200
-- **Port**: 465 (SMTPS)
-- **Authentication**: ProtonMail bridge key
+Proton SMTP relay is configured via Ansible variables and vault secrets:
+- **Host**: `smtp.protonmail.ch` (default, configurable)
+- **Port**: `587` (default, configurable)
+- **Authentication**: SMTP username + token in vault (`smtp_relay_token` preferred)
 - **From address**: apps@coltonspurgin.tech
 
-Services configured to use Hydroxide:
+Services that can use SMTP notifications:
 - GitLab
 - AppFlowy (gotrue)
 - fail2ban notifications
 - *arr stack (Sonarr, Radarr, Prowlarr)
 - Jellyseerr
+
+### SMTP Secrets (Vault)
+
+```bash
+cp inventory/group_vars/all/smtp_vault.yml.example inventory/group_vars/all/smtp_vault.yml
+ansible-vault encrypt inventory/group_vars/all/smtp_vault.yml
+ansible-vault edit inventory/group_vars/all/smtp_vault.yml
+```
+
+Then enable and apply relay config:
+
+```bash
+ansible-playbook playbooks/smtp_relay.yml -e smtp_relay_enabled=true
+```
 
 ## Development Workflow
 
@@ -221,11 +278,11 @@ ansible-playbook playbooks/docker_update.yml --limit gitlab
 **Host unreachable**
 - Verify IP in `inventory/hosts.ini`
 - Test connectivity: `ansible <host> -m ping`
-- Check SSH service: `ssh khing@<host-ip>`
+- Check SSH service: `ssh <admin_username>@<host-ip>`
 
 **Sudo failures**
-- Ensure khing user exists: run `khing.yml` first
-- Verify NOPASSWD sudo: `ssh khing@<host> sudo -n true`
+- Ensure admin user exists: run `khing.yml` first
+- Verify NOPASSWD sudo: `ssh <admin_username>@<host> sudo -n true`
 
 **Dotfiles not applying**
 - Check if oh-my-zsh installed: `ls ~/.oh-my-zsh`
