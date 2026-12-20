@@ -1,0 +1,31 @@
+---
+# Accounts allowed to log in over SSH. Required: an empty list stops the role before it changes anything.
+ssh_hardening_allow_users: []
+
+# Password logins are turned off only once this account exists and has a working key.
+ssh_hardening_admin_user: "{{ ssh_hardening_allow_users | first }}"
+
+# "no" for guests. Proxmox nodes need "prohibit-password", because the cluster logs in between nodes as root.
+ssh_hardening_permit_root_login: "no"
+
+# "yes" only on a jump host (ssh -J needs it).
+ssh_hardening_allow_tcp_forwarding: "no"
+
+# Seconds before the host undoes the change by itself if Ansible cannot log back in.
+ssh_hardening_rollback_seconds: 180
+
+# Best first. Anything the host's OpenSSH does not support is dropped.
+ssh_hardening_kex:
+  - mlkem768x25519-sha256
+  - sntrup761x25519-sha512
+  - sntrup761x25519-sha512@openssh.com
+  - curve25519-sha256
+  - curve25519-sha256@libssh.org
+ssh_hardening_ciphers:
+  - chacha20-poly1305@openssh.com
+  - aes256-gcm@openssh.com
+  - aes128-gcm@openssh.com
+  - aes256-ctr
+ssh_hardening_macs:
+  - hmac-sha2-512-etm@openssh.com
+  - hmac-sha2-256-etm@openssh.com

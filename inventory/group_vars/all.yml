@@ -8,8 +8,9 @@ ansible_become: true
 ansible_become_method: sudo
 ansible_become_password: "{{ vault_ansible_become_password }}"
 
-# Optional: silence hostkey prompts
-ansible_ssh_common_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+# SSH policy (roles/ssh_hardening)
+ssh_hardening_allow_users:
+  - "{{ admin_username }}"
 
 # Global contact defaults
 admin_email: ""

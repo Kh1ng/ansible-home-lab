@@ -1,0 +1,45 @@
+---
+# The host undoes the change by itself unless Ansible proves it can still log in.
+- name: Arm the rollback timer
+  ansible.builtin.command:
+    argv:
+      - systemd-run
+      - --unit=ssh-hardening-rollback
+      - "--on-active={{ ssh_hardening_rollback_seconds }}"
+      - /bin/sh
+      - -c
+      - "{{ ssh_hardening_rollback }}"
+  changed_when: true
+  become: true
+
+- name: Check the whole sshd config, then reload
+  become: true
+  block:
+    - name: Check the whole sshd config
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+
+    # try-*: on socket-activated hosts ssh.service may be stopped, and must not be started here.
+    - name: Reload sshd
+      ansible.builtin.command: systemctl try-reload-or-restart ssh.service  # noqa: command-instead-of-module
+      changed_when: true
+  rescue:
+    - name: Roll back now
+      ansible.builtin.shell: "systemctl stop ssh-hardening-rollback.timer; {{ ssh_hardening_rollback }}"  # noqa: command-instead-of-module
+      changed_when: true
+
+    - name: Report the rejected config
+      ansible.builtin.fail:
+        msg: sshd rejected the new policy. The previous one is back in place.
+
+- name: Drop the old connection
+  ansible.builtin.meta: reset_connection
+
+- name: Log in again under the new policy
+  ansible.builtin.wait_for_connection:
+    timeout: 30
+
+- name: Cancel the rollback
+  ansible.builtin.command: systemctl stop ssh-hardening-rollback.timer  # noqa: command-instead-of-module
+  changed_when: false
+  become: true

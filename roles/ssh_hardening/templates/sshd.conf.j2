@@ -1,0 +1,40 @@
+# {{ ansible_managed }}
+# Sorted first in sshd_config.d on purpose: sshd keeps the first value it reads for each setting,
+# so this wins over files such as cloud-init's 50-cloud-init.conf.
+
+# Who may log in, and how
+AllowUsers {{ ssh_hardening_allow_users | join(' ') }}
+PermitRootLogin {{ ssh_hardening_permit_root_login }}
+PubkeyAuthentication yes
+{% if ssh_hardening_passwords_off %}
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+{% else %}
+# Password logins left as they were: {{ ssh_hardening_admin_key.stdout | trim }}
+{% endif %}
+PermitEmptyPasswords no
+HostbasedAuthentication no
+IgnoreRhosts yes
+StrictModes yes
+MaxAuthTries 4
+LoginGraceTime 60
+
+# Algorithms
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_rsa_key
+KexAlgorithms {{ ssh_hardening_kex | select('in', ssh_hardening_supported.results[0].stdout_lines) | join(',') }}
+Ciphers {{ ssh_hardening_ciphers | select('in', ssh_hardening_supported.results[1].stdout_lines) | join(',') }}
+MACs {{ ssh_hardening_macs | select('in', ssh_hardening_supported.results[2].stdout_lines) | join(',') }}
+HostKeyAlgorithms ssh-ed25519,rsa-sha2-512,rsa-sha2-256
+PubkeyAcceptedAlgorithms ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com,rsa-sha2-512,rsa-sha2-256
+RekeyLimit 1G 1h
+
+# Sessions
+ClientAliveInterval 600
+ClientAliveCountMax 1
+X11Forwarding no
+AllowAgentForwarding no
+AllowTcpForwarding {{ ssh_hardening_allow_tcp_forwarding }}
+PermitTunnel no
+PermitUserEnvironment no
+LogLevel VERBOSE

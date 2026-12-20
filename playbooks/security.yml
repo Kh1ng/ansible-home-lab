@@ -12,7 +12,7 @@
 #   ansible-playbook playbooks/security.yml --limit gitlab             # Single host test
 #   ansible-playbook playbooks/security.yml --limit vms                # Target VMs only
 #   ansible-playbook playbooks/security.yml --tags firewall            # Just enable firewalls
-#   ansible-playbook playbooks/security.yml --skip-tags disable_root   # Skip root SSH disable
+#   ansible-playbook playbooks/security.yml --tags ssh                 # Just SSH hardening
 
 - name: Security Hardening - Baseline Controls
   hosts:
@@ -115,14 +115,12 @@
             - baseline
             - passwords
 
-    - name: Harden SSH configuration
-      block:
-        - name: Include SSH hardening role
-          ansible.builtin.include_tasks: ../roles/tasks/ssh_hardening.yml
-      tags:
-        - ssh
-        - crypto
-        - hardening
+    - name: Harden SSH (key-only, no root, modern algorithms)
+      ansible.builtin.include_role:
+        name: ssh_hardening
+        apply:
+          tags: [ssh, hardening]
+      tags: [ssh, hardening]
 
     - name: Configure firewall (UFW for Ubuntu/Debian)
       block:
@@ -149,22 +147,6 @@
       tags:
         - docker
         - containers
-
-    - name: Disable root SSH login (CRITICAL - after verification)
-      block:
-        - name: Include disable root SSH role
-          ansible.builtin.include_tasks: ../roles/tasks/disable_root_ssh.yml
-      tags:
-        - disable_root
-        - ssh
-
-    - name: Configure SSH key-only authentication (ADVANCED - optional)
-      block:
-        - name: Include SSH key-only role
-          ansible.builtin.include_tasks: ../roles/tasks/ssh_key_only.yml
-      tags:
-        - ssh_keys
-        - never  # Must be explicitly called with --tags ssh_keys
 
   post_tasks:
     - name: Security hardening summary
