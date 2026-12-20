@@ -6,8 +6,12 @@
 AllowUsers {{ ssh_hardening_allow_users | join(' ') }}
 PermitRootLogin {{ ssh_hardening_permit_root_login }}
 PubkeyAuthentication yes
+{% if ssh_hardening_passwords_off %}
 PasswordAuthentication no
 KbdInteractiveAuthentication no
+{% else %}
+# Password logins left as they were: {{ ssh_hardening_admin_key.stdout | trim }}
+{% endif %}
 PermitEmptyPasswords no
 HostbasedAuthentication no
 IgnoreRhosts yes

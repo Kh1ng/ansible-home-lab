@@ -2,6 +2,9 @@
 # Accounts allowed to log in over SSH. Required: an empty list stops the role before it changes anything.
 ssh_hardening_allow_users: []
 
+# Password logins are turned off only once this account exists and has a working key.
+ssh_hardening_admin_user: "{{ ssh_hardening_allow_users | first }}"
+
 # "no" for guests. Proxmox nodes need "prohibit-password", because the cluster logs in between nodes as root.
 ssh_hardening_permit_root_login: "no"
 

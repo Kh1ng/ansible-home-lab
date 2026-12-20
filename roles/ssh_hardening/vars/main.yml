@@ -1,6 +1,12 @@
 ---
 ssh_hardening_dropin: /etc/ssh/sshd_config.d/00-ssh-hardening.conf
 
+# Off once the admin key works. Never turned back on if something already turned them off.
+ssh_hardening_passwords_off: >-
+  {{ ssh_hardening_admin_key.stdout | trim == 'ready'
+     or ('passwordauthentication no' in ssh_hardening_before.stdout_lines
+         and 'kbdinteractiveauthentication no' in ssh_hardening_before.stdout_lines) }}
+
 # Restores what was there before: the previous policy, or no policy on a first run.
 ssh_hardening_rollback: >-
   if [ -f /etc/ssh/ssh-hardening.previous ];

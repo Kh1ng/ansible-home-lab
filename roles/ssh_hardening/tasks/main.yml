@@ -36,6 +36,27 @@
   loop: [ed25519, rsa]
   become: true
 
+- name: Check that the admin account has a key sshd will accept
+  ansible.builtin.script:
+    cmd: admin-key-status.sh {{ ssh_hardening_admin_user | quote }}
+    executable: /bin/sh  # works where /tmp is mounted noexec
+  register: ssh_hardening_admin_key
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: Read the current settings
+  ansible.builtin.command: /usr/sbin/sshd -T
+  register: ssh_hardening_before
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: Say why password logins stay on
+  ansible.builtin.debug:
+    msg: "WARNING: password logins were left as they are: {{ ssh_hardening_admin_key.stdout | trim }}"
+  when: not ssh_hardening_passwords_off
+
 - name: Keep the current policy for rollback
   ansible.builtin.shell: |
     rm -f /etc/ssh/ssh-hardening.previous
@@ -68,8 +89,8 @@
 - name: Confirm no other config file overrides the policy
   ansible.builtin.assert:
     that:
-      - "'passwordauthentication no' in ssh_hardening_effective.stdout_lines"
-      - "'kbdinteractiveauthentication no' in ssh_hardening_effective.stdout_lines"
+      - not ssh_hardening_passwords_off or 'passwordauthentication no' in ssh_hardening_effective.stdout_lines
+      - not ssh_hardening_passwords_off or 'kbdinteractiveauthentication no' in ssh_hardening_effective.stdout_lines
       - "'allowtcpforwarding ' ~ ssh_hardening_allow_tcp_forwarding in ssh_hardening_effective.stdout_lines"
       - >-
         ('permitrootlogin ' ~ (ssh_hardening_permit_root_login | replace('prohibit-password', 'without-password')))

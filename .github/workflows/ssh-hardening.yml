@@ -18,7 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         image: ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04"]
+        scenario: [policy, lockout]
     steps:
       - uses: actions/checkout@v4
       - run: pipx install ansible-core
-      - run: tests/ssh_hardening/run.sh ${{ matrix.image }}
+      - run: tests/ssh_hardening/run.sh ${{ matrix.image }} ${{ matrix.scenario }}
