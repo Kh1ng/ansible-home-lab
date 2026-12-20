@@ -1,0 +1,9 @@
+---
+ssh_hardening_dropin: /etc/ssh/sshd_config.d/00-ssh-hardening.conf
+
+# Restores what was there before: the previous policy, or no policy on a first run.
+ssh_hardening_rollback: >-
+  if [ -f /etc/ssh/ssh-hardening.previous ];
+  then cp -p /etc/ssh/ssh-hardening.previous {{ ssh_hardening_dropin }};
+  else rm -f {{ ssh_hardening_dropin }}; fi;
+  systemctl try-reload-or-restart ssh.service

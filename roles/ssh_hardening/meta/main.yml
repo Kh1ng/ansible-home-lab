@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  role_name: ssh_hardening
+  author: Kh1ng
+  description: Key-only SSH with modern algorithms, and an automatic rollback if the change locks you out
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Debian
+      versions: [bookworm, trixie]
+    - name: Ubuntu
+      versions: [jammy, noble]
+dependencies: []

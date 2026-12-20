@@ -1,0 +1,24 @@
+name: ssh_hardening
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx install ansible-core && pipx install ansible-lint
+      - run: ansible-lint roles/ssh_hardening playbooks/ssh_hardening.yml
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx install ansible-core
+      - run: tests/ssh_hardening/run.sh ${{ matrix.image }}

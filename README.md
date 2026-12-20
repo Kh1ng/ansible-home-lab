@@ -49,6 +49,12 @@ ansible-playbook playbooks/security.yml --limit vms
 ansible-playbook playbooks/security.yml --tags firewall  # Specific controls
 ```
 
+#### ssh_hardening.yml
+Apply only the SSH role, one host at a time. It stops at the first failure.
+```bash
+ansible-playbook playbooks/ssh_hardening.yml --limit <host> --check --diff
+```
+
 #### environment.yml
 Deploy consistent development environment with dotfiles.
 - GNU Stow for dotfile management
@@ -141,12 +147,12 @@ inventory/
 ## Security Features
 
 ### Authentication
-- Ansible Vault for credential management
-- Password file: `.vault_pass` (gitignored, add manually)
-- SSH key-based authentication for Proxmox
+- Key-only SSH, with host keys checked
+- Real inventory and secrets live outside this repo
+- Playbooks that still use Ansible Vault need `--vault-password-file .vault_pass`
 
 ### Hardening Controls
-- **SSH**: Protocol 2 only, strong ciphers (AES-256-GCM, ChaCha20), disable root/password login
+- **SSH**: [`roles/ssh_hardening`](roles/ssh_hardening/README.md). Key-only, no root, modern algorithms, and it undoes itself if the change locks you out
 - **Firewall**: UFW with default deny incoming, allow SSH/essential services
 - **IPS**: fail2ban with optional SMTP email notifications
 - **Updates**: Automated security patching (configurable)
@@ -162,9 +168,8 @@ Security controls adapted from Ubuntu 24.04 STIG:
 ## Configuration
 
 ### Prerequisites
-1. Python 3.8+ and Ansible 2.15+
-2. SSH access to target hosts
-3. Vault password file (`.vault_pass`)
+1. ansible-core 2.17+, then `ansible-galaxy collection install -r requirements.yml`
+2. SSH access to target hosts, with their host keys already in `known_hosts`
 
 ### Initial Setup
 
@@ -174,14 +179,14 @@ git clone https://github.com/yourusername/FlamingoLab.git
 cd FlamingoLab
 ```
 
-2. **Create vault password file**
+2. **Create vault password file** (only for playbooks that use Ansible Vault)
 ```bash
 echo "your-vault-password" > .vault_pass
 chmod 600 .vault_pass
 ```
 
 3. **Configure inventory**
-Edit `inventory/hosts.ini` with your host IPs and VMIDs.
+`inventory/hosts.ini` is an example. Copy it somewhere private, fill in your hosts and pass it with `-i`.
 
 4. **Create encrypted vault**
 ```bash
@@ -200,9 +205,8 @@ ansible-playbook playbooks/environment.yml
 
 Key settings in `ansible.cfg`:
 - Inventory: `inventory/hosts.ini`
-- Vault password file: `.vault_pass`
 - Remote tmp: `/tmp` (for broad compatibility)
-- SSH: Pipelining enabled, host key checking disabled (lab environment)
+- SSH: Pipelining enabled, host key checking enabled
 
 ## SMTP Configuration
 
