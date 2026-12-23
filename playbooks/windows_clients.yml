@@ -1,0 +1,146 @@
+---
+# Light Wazuh agent, updates and a safe security baseline for Windows desktops.
+#   ansible-playbook -i <inventory> playbooks/windows_clients.yml
+# Clients need the OpenSSH server, a key for an administrator, and these variables:
+#   ansible_connection: ssh, ansible_shell_type: cmd (or powershell, to match its
+#   DefaultShell), wazuh_manager_ip, wazuh_manager_ctid
+# Never restarts the PC. Reports what needs a person: restarts, BIOS settings, old versions.
+# The scan schedule comes from the manager: playbooks/wazuh_agents.yml --tags shared.
+
+- name: Set up Windows clients
+  hosts: windows_clients
+  gather_facts: false
+  become: false
+  vars:
+    wazuh_agent_version: 4.14.9-1   # keep at or below the manager's version
+    wazuh_agent_dir: C:\Program Files (x86)\ossec-agent
+    wazuh_agent_msi: C:\Windows\Temp\wazuh-agent.msi
+    windows_active_hours: {start: 8, end: 2}   # Windows won't restart itself in these hours
+  tasks:
+    - name: Look for the Wazuh agent
+      ansible.windows.win_service_info:
+        name: WazuhSvc
+      register: windows_wazuh
+      tags: [wazuh]
+
+    - name: Install the Wazuh agent
+      when: not windows_wazuh.exists
+      tags: [wazuh]
+      block:
+        - name: Read the enrollment password
+          ansible.builtin.command: pct exec {{ wazuh_manager_ctid }} -- cat /var/ossec/etc/authd.pass
+          delegate_to: "{{ groups['wazuh_manager_node'] | first }}"
+          vars:
+            ansible_shell_type: sh
+          register: windows_wazuh_enrollment
+          changed_when: false
+          no_log: true
+
+        - name: Download the installer
+          ansible.windows.win_get_url:
+            url: "https://packages.wazuh.com/4.x/windows/wazuh-agent-{{ wazuh_agent_version }}.msi"
+            dest: "{{ wazuh_agent_msi }}"
+
+        - name: Check that Wazuh signed the installer
+          ansible.windows.win_powershell:
+            script: |
+              $s = Get-AuthenticodeSignature '{{ wazuh_agent_msi }}'
+              if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'O="?Wazuh') { throw "Bad signature: $($s.Status)" }
+              $Ansible.Changed = $false
+
+        - name: Install the package
+          ansible.windows.win_package:
+            path: "{{ wazuh_agent_msi }}"
+            arguments: WAZUH_MANAGER={{ wazuh_manager_ip }} WAZUH_AGENT_NAME={{ inventory_hostname }}
+
+        - name: Enroll, then remove the password from the PC
+          ansible.windows.win_powershell:
+            script: |
+              param([string]$Password)
+              $dir = '{{ wazuh_agent_dir }}'
+              $file = Join-Path $dir 'authd.pass'
+              try {
+                Set-Content $file $Password -NoNewline -Encoding ascii
+                icacls $file /inheritance:r /grant '*S-1-5-32-544:F' /grant 'SYSTEM:F' | Out-Null
+                Start-Service WazuhSvc
+                foreach ($i in 1..30) { if ((Get-Item "$dir\client.keys" -EA 0).Length) { return }; Start-Sleep 2 }
+                throw 'The agent did not enroll within 60 seconds'
+              } finally { Remove-Item $file -Force -EA 0 }
+            parameters:
+              Password: "{{ windows_wazuh_enrollment.stdout }}"
+          no_log: true
+
+    # Windows applies these each time the agent starts, so games and apps always go first.
+    - name: Give the agent low CPU and disk priority
+      ansible.windows.win_regedit:
+        path: HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wazuh-agent.exe\PerfOptions
+        name: "{{ item.name }}"
+        data: "{{ item.data }}"
+        type: dword
+      loop:
+        - {name: CpuPriorityClass, data: 5}   # below normal
+        - {name: IoPriority, data: 1}         # low
+      register: windows_wazuh_priority
+      tags: [wazuh]
+
+    - name: Restart the agent to pick up its priority  # noqa: no-handler
+      ansible.windows.win_service:
+        name: WazuhSvc
+        state: restarted
+      when: windows_wazuh_priority is changed
+      tags: [wazuh]
+
+    - name: Set active hours and include other Microsoft products in updates
+      ansible.windows.win_regedit:
+        path: HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings
+        name: "{{ item.name }}"
+        data: "{{ item.data }}"
+        type: dword
+      loop:
+        - {name: ActiveHoursStart, data: "{{ windows_active_hours.start }}"}
+        - {name: ActiveHoursEnd, data: "{{ windows_active_hours.end }}"}
+        - {name: AllowMUUpdateService, data: 1}
+      tags: [updates]
+
+    - name: Install security updates without restarting
+      ansible.windows.win_updates:
+        category_names: [SecurityUpdates, CriticalUpdates, UpdateRollups, DefinitionUpdates]
+        reboot: false
+      register: windows_updates
+      tags: [updates]
+
+    - name: Apply the security baseline
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $now = Get-MpPreference
+          $want = @{ PUAProtection = 1; EnableNetworkProtection = 1; EnableLowCpuPriority = $true }
+          foreach ($k in $want.Keys) {
+            if ($now.$k -ne $want[$k]) { $set = @{ $k = $want[$k] }; Set-MpPreference @set; $Ansible.Changed = $true }
+          }
+          if (Get-NetFirewallProfile | Where-Object { -not $_.Enabled }) {
+            Set-NetFirewallProfile -All -Enabled True; $Ansible.Changed = $true
+          }
+          if ((Get-SmbServerConfiguration).EnableSMB1Protocol) {
+            Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force; $Ansible.Changed = $true
+          }
+      tags: [baseline]
+
+    - name: Look for things only a person can fix
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $v = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          $last = (Get-HotFix | Sort-Object InstalledOn | Select-Object -Last 1).InstalledOn
+          "Windows $($v.DisplayVersion), build $($v.CurrentBuild).$($v.UBR), last patched $($last.ToString('yyyy-MM-dd'))"
+          if ($last -lt (Get-Date).AddDays(-45)) { 'WARNING: no Windows patch in 45 days. Check that this version is still supported.' }
+          if (-not (Get-MpComputerStatus).RealTimeProtectionEnabled) { 'WARNING: Defender real-time protection is off.' }
+          if (-not (Confirm-SecureBootUEFI -EA 0)) { 'NOTE: Secure Boot is off (BIOS setting).' }
+          if ((manage-bde -status C:) -match 'Protection Off') { 'NOTE: the C: drive is not encrypted.' }
+      register: windows_report
+      tags: [report]
+
+    - name: Show the report
+      ansible.builtin.debug:
+        msg: "{{ windows_report.output + (['NOTE: restart needed to finish updates.'] if windows_updates.reboot_required | default(false) else []) }}"
+      tags: [report]
