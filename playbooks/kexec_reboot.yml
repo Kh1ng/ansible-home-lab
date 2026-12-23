@@ -1,0 +1,64 @@
+---
+# Restart straight into the next kernel, skipping the machine's firmware.
+# For hosts whose firmware stops at a prompt, such as one with a dead CMOS battery.
+#   ansible-playbook -i <inventory> playbooks/kexec_reboot.yml
+# Once a kernel is loaded, "systemctl reboot" uses it. A normal restart through the
+# firmware is still possible: SYSTEMCTL_SKIP_AUTO_KEXEC=1 systemctl reboot
+# This can't help after a power cut or a full shutdown.
+
+- name: Skip the firmware when restarting
+  hosts: kexec_nodes
+  become: true
+  tasks:
+    - name: Install kexec-tools
+      ansible.builtin.apt:
+        name: kexec-tools
+        state: present
+      environment:
+        NEEDRESTART_SUSPEND: "1"
+
+    - name: Load the same kernel GRUB would start
+      ansible.builtin.lineinfile:
+        path: /etc/default/kexec
+        regexp: ^USE_GRUB_CONFIG=
+        line: USE_GRUB_CONFIG=true
+
+    - name: Add the service that loads the kernel
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/kexec-load.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Load the next kernel so restarts skip the firmware
+
+          [Service]
+          Type=oneshot
+          ExecStart=-/usr/sbin/kexec -u
+          ExecStart=/usr/sbin/kexec-load-kernel
+          ExecStart=/usr/bin/grep -qx 1 /sys/kernel/kexec_loaded
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Load it again whenever a kernel update changes GRUB
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/kexec-load.path
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Watch for kernel updates
+
+          [Path]
+          PathChanged=/boot/grub/grub.cfg
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Turn both on
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop: [kexec-load.path, kexec-load.service]
+      changed_when: false
