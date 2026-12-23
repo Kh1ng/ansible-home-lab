@@ -1,0 +1,161 @@
+---
+# Puts a low-impact Wazuh agent in every running container and VM, through `pct exec`
+# or the QEMU guest agent on its Proxmox node, so guests need no SSH access.
+#   ansible-playbook -i <inventory> playbooks/wazuh_agents.yml
+# Required: wazuh_manager_ip, wazuh_manager_ctid, and a wazuh_manager_node group
+# holding the Proxmox node that runs the manager's container.
+# Optional: wazuh_agent_skip_ctids and wazuh_agent_skip_vmids. Set them in the
+# inventory; a default in the play's vars would override it.
+# Optional: wazuh_agent_private_ctids, containers whose system log must stay on them.
+# Dry run (--check) lists the guests it would touch.
+# A guest whose firewall blocks LAN egress needs TCP 1514 and 1515 to the manager.
+
+- name: Share light scan settings from the Wazuh manager
+  hosts: wazuh_manager_node
+  gather_facts: false
+  tags: [shared]
+  vars:
+    shared_conf: /var/ossec/etc/shared/default/agent.conf
+  tasks:
+    - name: Copy the shared settings to the node
+      ansible.builtin.copy:
+        src: files/wazuh-agent-shared.conf
+        dest: /root/wazuh-agent-shared.conf
+        mode: "0644"
+
+    - name: Read the settings the manager shares now
+      ansible.builtin.command: pct exec {{ wazuh_manager_ctid }} -- cat {{ shared_conf }}
+      register: wazuh_shared_now
+      changed_when: false
+
+    - name: Install the settings, keeping the old file if they don't validate
+      ansible.builtin.shell: |
+        set -e
+        pct push {{ wazuh_manager_ctid }} /root/wazuh-agent-shared.conf {{ shared_conf }}.new
+        pct exec {{ wazuh_manager_ctid }} -- sh -ec '
+          cp -p {{ shared_conf }} {{ shared_conf }}.previous
+          cat {{ shared_conf }}.new > {{ shared_conf }}; rm {{ shared_conf }}.new
+          /var/ossec/bin/verify-agent-conf -f {{ shared_conf }} || {
+            cat {{ shared_conf }}.previous > {{ shared_conf }}; exit 1; }'
+      changed_when: true
+      when: wazuh_shared_now.stdout | trim != lookup('ansible.builtin.file', 'files/wazuh-agent-shared.conf') | trim
+
+- name: Install or tune the agent in each container
+  hosts: proxmox_nodes
+  gather_facts: false
+  tags: [agents]
+  vars:
+    wazuh_agent_version: 4.14.9-1   # keep at or below the manager's version
+    wazuh_agent_cpu_quota: 25%
+    wazuh_agent_deb: "/root/wazuh-agent_{{ wazuh_agent_version }}_amd64.deb"
+  tasks:
+    - name: Read the enrollment password  # noqa: run-once[task]
+      ansible.builtin.command: pct exec {{ wazuh_manager_ctid }} -- cat /var/ossec/etc/authd.pass
+      delegate_to: "{{ groups['wazuh_manager_node'] | first }}"
+      run_once: true
+      register: wazuh_enrollment
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Download the agent through apt, which checks its signature  # noqa: command-instead-of-module
+      ansible.builtin.command:
+        cmd: apt-get download wazuh-agent={{ wazuh_agent_version }}
+        chdir: /root
+        creates: "{{ wazuh_agent_deb }}"
+
+    - name: Copy the guest script to the node
+      ansible.builtin.copy:
+        src: files/wazuh-agent-guest.sh
+        dest: /root/wazuh-agent-guest.sh
+        mode: "0755"
+
+    - name: List running containers
+      ansible.builtin.shell: |
+        set -o pipefail
+        pct list | awk '$2 == "running" { print $1 }'
+      args:
+        executable: /bin/bash
+      check_mode: false
+      register: wazuh_running
+      changed_when: false
+
+    - name: Set up the agent
+      ansible.builtin.shell: |
+        set -e
+        name=$(pct exec {{ item }} -- hostname)
+        pct push {{ item }} /root/wazuh-agent-guest.sh /root/wazuh-agent-guest.sh --perms 0755
+        pct push {{ item }} {{ wazuh_agent_deb }} /root/wazuh-agent.deb --perms 0644
+        rc=0
+        pct exec {{ item }} -- /root/wazuh-agent-guest.sh {{ wazuh_manager_ip }} "$name" \
+          {{ wazuh_agent_version }} /root/wazuh-agent.deb {{ wazuh_agent_cpu_quota }} \
+          {{ 'no-journal' if item in wazuh_agent_private_ctids | default([]) else '' }} || rc=$?
+        pct exec {{ item }} -- rm -f /root/wazuh-agent-guest.sh /root/wazuh-agent.deb
+        exit $rc
+      args:
+        stdin: "{{ wazuh_enrollment.stdout }}"
+        stdin_add_newline: false
+      loop: "{{ wazuh_running.stdout_lines | map('int') | difference(wazuh_agent_skip_ctids | default([]) + [wazuh_manager_ctid]) }}"
+      register: wazuh_agent_run
+      changed_when: "'CHANGED' in wazuh_agent_run.stdout"
+
+- name: Install or tune the agent in each VM
+  hosts: proxmox_nodes
+  gather_facts: false
+  tags: [vms]
+  vars:
+    wazuh_agent_version: 4.14.9-1   # keep the same as in the play above
+    wazuh_agent_cpu_quota: 25%
+    wazuh_agent_file: "wazuh-agent_{{ wazuh_agent_version }}_amd64.deb"
+    wazuh_agent_url: "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/{{ wazuh_agent_file }}"
+  tasks:
+    - name: Read the enrollment password  # noqa: run-once[task]
+      ansible.builtin.command: pct exec {{ wazuh_manager_ctid }} -- cat /var/ossec/etc/authd.pass
+      delegate_to: "{{ groups['wazuh_manager_node'] | first }}"
+      run_once: true
+      register: wazuh_enrollment
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Copy the guest script to the node
+      ansible.builtin.copy:
+        src: files/wazuh-agent-guest.sh
+        dest: /root/wazuh-agent-guest.sh
+        mode: "0755"
+
+    - name: List running VMs
+      ansible.builtin.shell: |
+        set -o pipefail
+        qm list | awk '$3 == "running" { print $1 }'
+      args:
+        executable: /bin/bash
+      check_mode: false
+      register: wazuh_running_vms
+      changed_when: false
+
+    # A VM can't receive the file from the node, so it downloads the package itself
+    # and checks it against the copy that apt already verified on the node.
+    - name: Set up the agent through the QEMU guest agent
+      ansible.builtin.shell: |
+        set -euo pipefail
+        sum=$(sha256sum /root/{{ wazuh_agent_file }} | cut -d' ' -f1)
+        fetch='f=/root/wazuh-agent.deb; curl -fsSLo $f "$1" || wget -qO $f "$1" || exit 1
+          echo "$2  $f" | sha256sum -c --quiet && hostname'
+        ok() {
+          python3 -c 'import json, sys; d = json.load(sys.stdin)
+        print((d.get("out-data") or "") + (d.get("err-data") or "")); sys.exit(d.get("exitcode", 1))'
+        }
+        name=$(qm guest exec {{ item }} --timeout 120 -- /bin/sh -c "$fetch" sh {{ wazuh_agent_url }} "$sum" </dev/null | ok)
+        rc=0
+        qm guest exec {{ item }} --timeout 300 --pass-stdin 1 -- /bin/sh -c "$(cat /root/wazuh-agent-guest.sh)" sh \
+          {{ wazuh_manager_ip }} "$name" {{ wazuh_agent_version }} /root/wazuh-agent.deb {{ wazuh_agent_cpu_quota }} | ok || rc=$?
+        qm guest exec {{ item }} -- rm -f /root/wazuh-agent.deb >/dev/null
+        exit $rc
+      args:
+        executable: /bin/bash
+        stdin: "{{ wazuh_enrollment.stdout }}"
+        stdin_add_newline: false
+      loop: "{{ wazuh_running_vms.stdout_lines | map('int') | difference(wazuh_agent_skip_vmids | default([])) }}"
+      register: wazuh_agent_vm_run
+      changed_when: "'CHANGED' in wazuh_agent_vm_run.stdout"

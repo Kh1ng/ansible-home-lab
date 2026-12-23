@@ -1,0 +1,39 @@
+---
+# Turns on Debian's automatic updates in every running container, through
+# `pct exec` from its Proxmox node. Third-party packages are not touched.
+#   ansible-playbook -i <inventory> playbooks/container_auto_updates.yml
+# Optional: auto_updates_skip_ctids, set in the inventory.
+# Dry run (--check) lists the containers it would touch.
+
+- name: Turn on automatic updates in containers
+  hosts: proxmox_nodes
+  gather_facts: false
+  serial: 1   # redundant services, such as two Pi-holes, never update together
+  tasks:
+    - name: Copy the guest script to the node
+      ansible.builtin.copy:
+        src: files/auto-updates-guest.sh
+        dest: /root/auto-updates-guest.sh
+        mode: "0755"
+
+    - name: List running containers
+      ansible.builtin.shell: |
+        set -o pipefail
+        pct list | awk '$2 == "running" { print $1 }'
+      args:
+        executable: /bin/bash
+      check_mode: false
+      register: auto_updates_running
+      changed_when: false
+
+    - name: Turn on updates and catch up
+      ansible.builtin.shell: |
+        set -e
+        pct push {{ item }} /root/auto-updates-guest.sh /root/auto-updates-guest.sh --perms 0755
+        rc=0
+        pct exec {{ item }} -- /root/auto-updates-guest.sh || rc=$?
+        pct exec {{ item }} -- rm -f /root/auto-updates-guest.sh
+        exit $rc
+      loop: "{{ auto_updates_running.stdout_lines | map('int') | difference(auto_updates_skip_ctids | default([])) }}"
+      register: auto_updates_run
+      changed_when: "'CHANGED' in auto_updates_run.stdout"
